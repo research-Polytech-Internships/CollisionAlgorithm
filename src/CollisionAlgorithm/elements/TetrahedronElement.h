@@ -3,14 +3,19 @@
 #include <CollisionAlgorithm/BaseElement.h>
 #include <CollisionAlgorithm/elements/TriangleElement.h>
 
+#include <memory>
+#include <string>
+#include <typeinfo>
+
 namespace sofa::collisionalgorithm {
 
-class SOFA_COLLISIONALGORITHM_API TetrahedronElement : public BaseElement {
+class SOFA_COLLISIONALGORITHM_API
+    TetrahedronElement : public BaseElement {
 public:
     typedef std::shared_ptr<TetrahedronElement> SPtr;
 
     struct TetraInfo {
-        double V0;
+        double V0{0.0};
         type::Vec3d P0, P1, P2, P3;
         type::Vec3d ax1, ax2, ax3, ax2Cax3;
 

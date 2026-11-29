@@ -1,19 +1,74 @@
-﻿#include <CollisionAlgorithm/elements/EdgeElement.h>
+#include <CollisionAlgorithm/elements/EdgeElement.h>
 #include <CollisionAlgorithm/elements/PointElement.h>
 #include <CollisionAlgorithm/elements/TetrahedronElement.h>
 #include <CollisionAlgorithm/elements/TriangleElement.h>
 #include <CollisionAlgorithm/proximity/TetrahedronProximity.h>
+#include <sofa/gl/gl.h>
 
 namespace sofa::collisionalgorithm {
 
 template class SOFA_COLLISIONALGORITHM_API ElementContainer<TetrahedronElement>;
 
-TetrahedronElement::SPtr TetrahedronElement::create(PointElement::SPtr p0, PointElement::SPtr p1, PointElement::SPtr p2,
-                                                    PointElement::SPtr p3, EdgeElement::SPtr e0, EdgeElement::SPtr e1,
-                                                    EdgeElement::SPtr e2, EdgeElement::SPtr e3, EdgeElement::SPtr e4,
-                                                    EdgeElement::SPtr e5, TriangleElement::SPtr tri0,
-                                                    TriangleElement::SPtr tri1, TriangleElement::SPtr tri2,
-                                                    TriangleElement::SPtr tri3) {
+void TetrahedronElement::update() {
+    m_tinfo.update(getP0()->getPosition(), getP1()->getPosition(), getP2()->getPosition(), getP3()->getPosition());
+}
+
+void TetrahedronElement::draw(const core::visual::VisualParams* vparams) {
+    type::Vec3 p0 = getP0()->getPosition();
+    type::Vec3 p1 = getP1()->getPosition();
+    type::Vec3 p2 = getP2()->getPosition();
+    type::Vec3 p3 = getP3()->getPosition();
+
+    if (vparams && vparams->displayFlags().getShowWireFrame()) {
+        glBegin(GL_LINES);
+        // Base triangle edges
+        glVertex3dv(p0.data());
+        glVertex3dv(p1.data());
+        glVertex3dv(p1.data());
+        glVertex3dv(p2.data());
+        glVertex3dv(p2.data());
+        glVertex3dv(p0.data());
+
+        // Edges connecting to apex p3
+        glVertex3dv(p0.data());
+        glVertex3dv(p3.data());
+        glVertex3dv(p1.data());
+        glVertex3dv(p3.data());
+        glVertex3dv(p2.data());
+        glVertex3dv(p3.data());
+        glEnd();
+    } else {
+        glBegin(GL_TRIANGLES);
+        // Face 0: (p0, p1, p2)
+        glVertex3dv(p0.data());
+        glVertex3dv(p1.data());
+        glVertex3dv(p2.data());
+
+        // Face 1: (p0, p2, p3)
+        glVertex3dv(p0.data());
+        glVertex3dv(p2.data());
+        glVertex3dv(p3.data());
+
+        // Face 2: (p0, p3, p1)
+        glVertex3dv(p0.data());
+        glVertex3dv(p3.data());
+        glVertex3dv(p1.data());
+
+        // Face 3: (p1, p3, p2)
+        glVertex3dv(p1.data());
+        glVertex3dv(p3.data());
+        glVertex3dv(p2.data());
+        glEnd();
+    }
+}
+
+TetrahedronElement::SPtr TetrahedronElement::create(
+    const PointElement::SPtr& p0, const PointElement::SPtr& p1, const PointElement::SPtr& p2,
+    const PointElement::SPtr& p3, const EdgeElement::SPtr& e0, const EdgeElement::SPtr& e1,
+    const EdgeElement::SPtr& e2, const EdgeElement::SPtr& e3, const EdgeElement::SPtr& e4,
+    const EdgeElement::SPtr& e5, const TriangleElement::SPtr& tri0,
+    const TriangleElement::SPtr& tri1, const TriangleElement::SPtr& tri2,
+    const TriangleElement::SPtr& tri3) {
     TetrahedronElement::SPtr res = TetrahedronElement::SPtr(new TetrahedronElement());
 
     res->m_pointElements.insert(p0);
@@ -33,13 +88,12 @@ TetrahedronElement::SPtr TetrahedronElement::create(PointElement::SPtr p0, Point
     res->m_triangleElements.insert(tri2);
     res->m_triangleElements.insert(tri3);
 
-    //    res->m_tetrahedronElements.insert(res.get());
-
     return res;
 }
 
-TetrahedronElement::SPtr TetrahedronElement::create(BaseProximity::SPtr prox0, BaseProximity::SPtr prox1,
-                                                    BaseProximity::SPtr prox2, BaseProximity::SPtr prox3) {
+TetrahedronElement::SPtr TetrahedronElement::create(
+    const BaseProximity::SPtr& prox0, const BaseProximity::SPtr& prox1,
+    const BaseProximity::SPtr& prox2, const BaseProximity::SPtr& prox3) {
     PointElement::SPtr p0 = PointElement::create(prox0);
     PointElement::SPtr p1 = PointElement::create(prox1);
     PointElement::SPtr p2 = PointElement::create(prox2);
