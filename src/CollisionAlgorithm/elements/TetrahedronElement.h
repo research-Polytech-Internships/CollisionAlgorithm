@@ -41,9 +41,7 @@ public:
         return "TetrahedronElement";
     }
 
-    void update() override {
-        m_tinfo.update(getP0()->getPosition(), getP1()->getPosition(), getP2()->getPosition(), getP3()->getPosition());
-    }
+    void update() override;
 
     inline const TetraInfo& getTetrahedronInfo() {
         if (m_isDirty) {
@@ -69,50 +67,17 @@ public:
         return this->pointElements()[3]->getP0();
     }
 
-    void draw(const core::visual::VisualParams* vparams) override {
-        type::Vec3 p0 = getP0()->getPosition();
-        type::Vec3 p1 = getP1()->getPosition();
-        type::Vec3 p2 = getP2()->getPosition();
-        type::Vec3 p3 = getP3()->getPosition();
+    void draw(const core::visual::VisualParams* vparams) override;
 
-        if (vparams->displayFlags().getShowWireFrame()) {
-            glBegin(GL_LINES);
-            glVertex3dv(p0.data());
-            glVertex3dv(p1.data());
-            glVertex3dv(p1.data());
-            glVertex3dv(p2.data());
-            glVertex3dv(p2.data());
-            glVertex3dv(p0.data());
+    static SPtr create(const BaseProximity::SPtr& p0, const BaseProximity::SPtr& p1, const BaseProximity::SPtr& p2,
+                       const BaseProximity::SPtr& p3);
 
-            glVertex3dv(p0.data());
-            glVertex3dv(p3.data());
-            glVertex3dv(p3.data());
-            glVertex3dv(p1.data());
-            glVertex3dv(p3.data());
-            glVertex3dv(p2.data());
-
-            glEnd();
-        } else {
-            glBegin(GL_TRIANGLES);
-            glVertex3dv(p0.data());
-            glVertex3dv(p1.data());
-            glVertex3dv(p2.data());
-            glVertex3dv(p2.data());
-            glVertex3dv(p1.data());
-            glVertex3dv(p3.data());
-            glVertex3dv(p3.data());
-            glVertex3dv(p0.data());
-            glVertex3dv(p2.data());
-            glEnd();
-        }
-    }
-
-    static SPtr create(BaseProximity::SPtr p0, BaseProximity::SPtr p1, BaseProximity::SPtr p2, BaseProximity::SPtr p3);
-
-    static SPtr create(PointElement::SPtr p0, PointElement::SPtr p1, PointElement::SPtr p2, PointElement::SPtr p3,
-                       EdgeElement::SPtr e0, EdgeElement::SPtr e1, EdgeElement::SPtr e2, EdgeElement::SPtr e3,
-                       EdgeElement::SPtr e4, EdgeElement::SPtr e5, TriangleElement::SPtr tri0,
-                       TriangleElement::SPtr tri1, TriangleElement::SPtr tri2, TriangleElement::SPtr tri3);
+    static SPtr create(const PointElement::SPtr& p0, const PointElement::SPtr& p1, const PointElement::SPtr& p2,
+                       const PointElement::SPtr& p3, const EdgeElement::SPtr& e0, const EdgeElement::SPtr& e1,
+                       const EdgeElement::SPtr& e2, const EdgeElement::SPtr& e3, const EdgeElement::SPtr& e4,
+                       const EdgeElement::SPtr& e5, const TriangleElement::SPtr& tri0,
+                       const TriangleElement::SPtr& tri1, const TriangleElement::SPtr& tri2,
+                       const TriangleElement::SPtr& tri3);
 
     const ElementContainer<PointElement>& pointElements() const override {
         return m_pointElements;
