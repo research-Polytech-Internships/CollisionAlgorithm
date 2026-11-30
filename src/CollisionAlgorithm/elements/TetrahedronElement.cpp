@@ -64,10 +64,9 @@ void TetrahedronElement::draw(const core::visual::VisualParams* vparams) {
 
 TetrahedronElement::SPtr TetrahedronElement::create(
     const PointElement::SPtr& p0, const PointElement::SPtr& p1, const PointElement::SPtr& p2,
-    const PointElement::SPtr& p3, const EdgeElement::SPtr& e0, const EdgeElement::SPtr& e1,
-    const EdgeElement::SPtr& e2, const EdgeElement::SPtr& e3, const EdgeElement::SPtr& e4,
-    const EdgeElement::SPtr& e5, const TriangleElement::SPtr& tri0,
-    const TriangleElement::SPtr& tri1, const TriangleElement::SPtr& tri2,
+    const PointElement::SPtr& p3, const EdgeElement::SPtr& e0, const EdgeElement::SPtr& e1, const EdgeElement::SPtr& e2,
+    const EdgeElement::SPtr& e3, const EdgeElement::SPtr& e4, const EdgeElement::SPtr& e5,
+    const TriangleElement::SPtr& tri0, const TriangleElement::SPtr& tri1, const TriangleElement::SPtr& tri2,
     const TriangleElement::SPtr& tri3) {
     TetrahedronElement::SPtr res = TetrahedronElement::SPtr(new TetrahedronElement());
 
@@ -91,9 +90,9 @@ TetrahedronElement::SPtr TetrahedronElement::create(
     return res;
 }
 
-TetrahedronElement::SPtr TetrahedronElement::create(
-    const BaseProximity::SPtr& prox0, const BaseProximity::SPtr& prox1,
-    const BaseProximity::SPtr& prox2, const BaseProximity::SPtr& prox3) {
+TetrahedronElement::SPtr TetrahedronElement::create(const BaseProximity::SPtr& prox0, const BaseProximity::SPtr& prox1,
+                                                    const BaseProximity::SPtr& prox2,
+                                                    const BaseProximity::SPtr& prox3) {
     PointElement::SPtr p0 = PointElement::create(prox0);
     PointElement::SPtr p1 = PointElement::create(prox1);
     PointElement::SPtr p2 = PointElement::create(prox2);
