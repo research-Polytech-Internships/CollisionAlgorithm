@@ -246,6 +246,8 @@ TEST_F(AABBBroadPhaseTest, GridSearchMatchesExhaustiveSearchOnExtendedElements) 
                         auto r = project(p, it->element());
                         if (r.prox) exhaustive = std::min(exhaustive, r.distance);
                     }
+                    // otherwise two searches that both find nothing would agree
+                    ASSERT_LT(exhaustive, std::numeric_limits<double>::max()) << "the exhaustive search found nothing";
 
                     BaseProximity::SPtr query(new FixedProximity(p));
                     BaseProximity::SPtr found = find(query, geometry, project, acceptAll, 1e30);

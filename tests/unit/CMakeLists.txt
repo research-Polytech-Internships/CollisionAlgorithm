@@ -31,6 +31,13 @@ foreach(test_file ${UNIT_TEST_SOURCES})
     add_executable(${test_target} ${test_file})
     target_link_libraries(${test_target} Sofa.Testing Sofa.Component.StateContainer CollisionAlgorithm)
 
+    # A test that reaches the operation factories through headers only may use no symbol of the plugin library. With
+    # --as-needed (the default on Ubuntu) the linker then drops the dependency, and the executable gets its own factory,
+    # which stays empty.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(${test_target} PRIVATE "LINKER:--no-as-needed")
+    endif()
+
     # sofa-framework/ci runs the unit tests found in <build_dir>/bin.
     set_target_properties(${test_target} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
