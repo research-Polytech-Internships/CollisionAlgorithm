@@ -1,4 +1,5 @@
 #include <CollisionAlgorithm/algorithm/ClosestProximityAlgorithm.h>
+#include <CollisionAlgorithm/algorithm/SweptSphereAlgorithm.h>
 #include <CollisionAlgorithm/filters/DistanceFilter.h>
 #include <CollisionAlgorithm/operations/FindClosestProximity.h>
 #include <CollisionAlgorithm/operations/TimeOfImpact.h>
@@ -21,6 +22,11 @@ void registerClosestProximityAlgorithm(sofa::core::ObjectFactory* factory) {
         sofa::core::ObjectRegistrationData("Closest proximity on a surface for samples of the elements of a geometry "
                                            "(contact of a rod with a surface)")
             .add<ClosestProximityAlgorithm>());
+    // registered here so that the swept-sphere components, which are header-only, need no new source file
+    factory->registerObjects(
+        sofa::core::ObjectRegistrationData("Radius of a geometry seen as a sphere-swept volume").add<RadiusProfile>());
+    factory->registerObjects(sofa::core::ObjectRegistrationData("Contact detection between sphere-swept volumes")
+                                 .add<SweptSphereAlgorithm>());
 }
 
 namespace {
@@ -221,8 +227,13 @@ void ClosestProximityAlgorithm::init() {
 double ClosestProximityAlgorithm::getMaxDistance() const {
     double maxDistance = d_distance.getValue();
     for (const auto& filter : m_filters) {
-        if (const auto* distanceFilter = dynamic_cast<const DistanceFilter*>(filter.get()))
-            maxDistance = std::min(maxDistance, distanceFilter->d_distance.getValue());
+        if (const auto* distanceFilter = dynamic_cast<const DistanceFilter*>(filter.get())) {
+            // with radius profiles the filter bounds the gap between the surfaces: the points can be farther apart
+            double reach = distanceFilter->d_distance.getValue();
+            if (distanceFilter->l_radius1) reach += distanceFilter->l_radius1->maxRadius();
+            if (distanceFilter->l_radius2) reach += distanceFilter->l_radius2->maxRadius();
+            maxDistance = std::min(maxDistance, reach);
+        }
     }
     return maxDistance;
 }

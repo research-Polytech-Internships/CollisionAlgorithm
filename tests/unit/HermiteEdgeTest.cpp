@@ -274,3 +274,171 @@ TEST_F(HermiteEdgeGeometryTest, CurvedCurveContactIsNotMissedByTheMidpointPrefil
     EXPECT_NEAR(output[0].first->getPosition()[2], 10.0, 1e-9);
     EXPECT_NEAR(output[0].second->getPosition()[2], 9.5, 1e-9);
 }
+
+// Sphere-swept volumes (toolbox/SweptSphere.h) against brute force
+#include <CollisionAlgorithm/toolbox/SweptSphere.h>
+
+#include <random>
+
+namespace {
+
+namespace swept = sofa::collisionalgorithm::toolbox::swept;
+using sofa::type::Vec3;
+
+struct SweptRandom {
+    std::mt19937 generator{7};
+    double value(double a, double b) {
+        return std::uniform_real_distribution<double>(a, b)(generator);
+    }
+    Vec3 vector(double h) {
+        return Vec3(value(-h, h), value(-h, h), value(-h, h));
+    }
+    swept::Segment segment() {
+        const Vec3 a = vector(5), chord = vector(5) + Vec3(8, 0, 0);
+        return {a, a + chord, chord + vector(4), chord + vector(4), value(0.1, 1.5), value(0.1, 1.5)};
+    }
+};
+
+template <class F>
+double bruteMinimum(const F& f, int n) {
+    double best = std::numeric_limits<double>::max();
+    for (int k = 0; k <= n; k++) best = std::min(best, f(double(k) / n));
+    return best;
+}
+
+TEST(SweptSphere, pointAndTriangleGapsMatchBruteForce) {
+    SweptRandom random;
+    double worstPoint = 0.0, worstTriangle = 0.0;
+    for (int i = 0; i < 100; i++) {
+        const swept::Segment s = random.segment();
+        const Vec3 p = random.vector(12), q = p + random.vector(8), r = p + random.vector(8);
+        auto toPoint = [&](double u) { return (s.position(u) - p).norm() - s.radius(u); };
+        auto toTriangle = [&](double u) {
+            const Vec3 x = s.position(u), w = swept::closestBarycentric(x, p, q, r);
+            return (x - p * w[0] - q * w[1] - r * w[2]).norm() - s.radius(u);
+        };
+        double point = 1e30, triangle = 1e30;
+        for (const auto& m : swept::segmentPoint(s, p)) point = std::min(point, m.value);
+        for (const auto& m : swept::segmentTriangle(s, p, q, r)) triangle = std::min(triangle, m.value);
+        worstPoint = std::max(worstPoint, std::abs(point - bruteMinimum(toPoint, 200000)));
+        worstTriangle = std::max(worstTriangle, std::abs(triangle - bruteMinimum(toTriangle, 200000)));
+    }
+    std::cout << "worst error: point " << worstPoint << ", triangle " << worstTriangle << std::endl;
+    EXPECT_LT(worstPoint, 1e-6);
+    EXPECT_LT(worstTriangle, 1e-6);
+}
+
+TEST(SweptSphere, curveCurveGapMatchesBruteForce) {
+    SweptRandom random;
+    double worst = 0.0;
+    for (int i = 0; i < 40; i++) {
+        const swept::Segment a = random.segment(), b = random.segment();
+        double found = 1e30;
+        for (const auto& m : swept::segmentSegment(a, b)) found = std::min(found, m.value);
+        std::vector<std::pair<Vec3, double>> onB;
+        for (int k = 0; k <= 2000; k++) onB.push_back({b.position(k / 2000.0), b.radius(k / 2000.0)});
+        const double truth = bruteMinimum(
+            [&](double u) {
+                const Vec3 x = a.position(u);
+                double g = 1e30;
+                for (const auto& y : onB) g = std::min(g, (x - y.first).norm() - y.second);
+                return g - a.radius(u);
+            },
+            2000);
+        // the brute force samples 2000 x 2000 points: it is above the minimum by up to ds^2 / d
+        EXPECT_LE(found, truth + 1e-8);
+        worst = std::max(worst, truth - found);
+    }
+    std::cout << "worst difference with brute force: " << worst << std::endl;
+    EXPECT_LT(worst, 1e-4);
+}
+
+TEST(SweptSphere, gradientOfTheGapAccountsForTheRadiusSlope) {
+    const swept::Segment s = swept::Segment::line(Vec3(0, 0, 0), Vec3(10, 0, 0), 0.5, 4.5);
+    const Vec3 p(5, 6, 0);
+    auto gap = [&](const Vec3& x) {
+        double g = 1e30;
+        for (const auto& m : swept::segmentPoint(s, x)) g = std::min(g, m.value);
+        return g;
+    };
+    const auto m = swept::segmentPoint(s, p).front();
+    const Vec3 normal = (p - s.position(m.u)).normalized();
+    for (int i = 0; i < 3; i++) {
+        Vec3 d(0, 0, 0);
+        d[i] = 1e-5;
+        EXPECT_NEAR((gap(p + d) - gap(p - d)) / 2e-5, normal[i], 1e-6);
+    }
+    // at the minimum the distance to the centre curve grows as fast as the radius: it is not the closest centre point
+    EXPECT_NEAR(dot(s.position(m.u) - p, s.derivative(m.u).normalized()) / (s.position(m.u) - p).norm(), 0.4, 1e-6);
+    EXPECT_GT(m.u, 0.7);  // the closest point of the axis is at u = 0.5
+}
+
+TEST(SweptSphere, parallelContainedAndSteepCases) {
+    const swept::Segment a = swept::Segment::line(Vec3(0, 0, 0), Vec3(10, 0, 0), 1, 1);
+    const swept::Segment b = swept::Segment::line(Vec3(0, 3, 0), Vec3(10, 3, 0), 1, 1);
+    const auto pairs = swept::segmentSegment(a, b);
+    ASSERT_EQ(pairs.size(), 2u);  // parallel: held at both ends
+    EXPECT_NEAR(pairs[0].value, 1.0, 1e-9);
+    EXPECT_NEAR(pairs[1].u, 1.0, 1e-9);
+    const swept::Segment rod = swept::Segment::line(Vec3(2, 0.3, 0), Vec3(8, 0.3, 0), 0.5, 0.5);
+    EXPECT_NEAR(swept::playInBore(rod, 0.5, a).value, 1.0 - 0.3 - 0.5, 1e-8);
+    EXPECT_GE(swept::Segment::line(Vec3(0, 0, 0), Vec3(1, 0, 0), 0, 2).radiusSlope(), 1.0);
+}
+
+}  // namespace
+
+#include <CollisionAlgorithm/proximity/SweptSurfaceProximity.h>
+
+namespace {
+
+using sofa::collisionalgorithm::SweptSurfaceProximity;
+using Rigid = sofa::defaulttype::Rigid3dTypes;
+using Quat = sofa::type::Quat<double>;
+
+TEST(SweptSurface, jacobianAndVelocityMatchFiniteDifferences) {
+    SweptRandom random;
+    for (int i = 0; i < 50; i++) {
+        const Vec3 c[2] = {random.vector(1), random.vector(1) + Vec3(8, 0, 0)};
+        const Quat q[2] = {Quat::fromEuler(random.value(-.5, .5), random.value(-.5, .5), random.value(-.5, .5)),
+                           Quat::fromEuler(random.value(-.5, .5), random.value(-.5, .5), random.value(-.5, .5))};
+        const double t = random.value(0, 1), scale = 1.0;
+        const Vec3 arm = random.vector(3), n = random.vector(1).normalized();
+        Rigid::Deriv v[2];
+        for (auto& d : v) d.getVCenter() = random.vector(1), d.getVOrientation() = random.vector(1);
+
+        auto frames = [&](double h) {
+            sofa::collisionalgorithm::HermiteEdgeElement::Frames f;
+            f.c0 = c[0] + v[0].getVCenter() * h, f.c1 = c[1] + v[1].getVCenter() * h;
+            Vec3* e[2] = {&f.e0, &f.e1};
+            for (int k = 0; k < 2; k++) {
+                const Vec3 w = v[k].getVOrientation() * h;
+                const Quat dq = Quat::createQuaterFromEuler(Vec3(0, 0, 0));
+                const Quat r = w.norm() > 0 ? Quat(w.normalized(), w.norm()) : dq;
+                *e[k] = (r * q[k]).rotate(Vec3(1, 0, 0));
+            }
+            f.length = (f.c1 - f.c0).norm(), f.u = (f.c1 - f.c0) / f.length, f.scale = scale;
+            return f;
+        };
+        auto surface = [&](double h) {  // the material point of the surface after a time h
+            const Vec3 theta = (v[0].getVOrientation() * (1 - t) + v[1].getVOrientation() * t) * h;
+            return Vec3(sofa::collisionalgorithm::toolbox::HermiteEdgeToolBox::position(frames(h), t) + arm +
+                        cross(theta, arm));
+        };
+        const double h = 1e-6;
+        const Vec3 numerical = (surface(h) - surface(-h)) / (2 * h);
+        const Vec3 velocity = SweptSurfaceProximity::velocity(frames(0), t, arm, v[0], v[1]);
+        EXPECT_LT((numerical - velocity).norm(), 1e-6);
+        Rigid::Deriv r0, r1;
+        SweptSurfaceProximity::jacobian(frames(0), t, arm, n, 1.0, r0, r1);
+        EXPECT_NEAR(r0 * v[0] + r1 * v[1], dot(n, velocity), 1e-9);  // same power: J^T is the transpose of J
+    }
+}
+
+TEST(SweptSurface, rotationBetweenOrientations) {
+    const Vec3 axis = Vec3(1, 2, -1).normalized();
+    const Quat a = Quat::fromEuler(0.3, -0.2, 1.0), b = Quat(axis, 0.7) * a;
+    EXPECT_LT((SweptSurfaceProximity::rotationBetween(a, b) - axis * 0.7).norm(), 1e-12);
+    EXPECT_LT(SweptSurfaceProximity::rotationBetween(a, a).norm(), 1e-12);
+}
+
+}  // namespace

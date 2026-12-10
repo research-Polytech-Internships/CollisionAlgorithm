@@ -30,6 +30,7 @@ set(HEADER_FILES
     "${COLLISIONALGORITHM_SRC}/algorithm/ClosestProximityAlgorithm.h"
     "${COLLISIONALGORITHM_SRC}/algorithm/Find2DClosestProximityAlgorithm.h"
     "${COLLISIONALGORITHM_SRC}/algorithm/InsertionAlgorithm.h"
+    "${COLLISIONALGORITHM_SRC}/algorithm/SweptSphereAlgorithm.h"
 
     "${COLLISIONALGORITHM_SRC}/broadphase/AABBBroadPhase.h"
     "${COLLISIONALGORITHM_SRC}/broadphase/FullAABBBroadPhase.h"
@@ -45,6 +46,7 @@ set(HEADER_FILES
     "${COLLISIONALGORITHM_SRC}/geometry/EdgeGeometry.h"
     "${COLLISIONALGORITHM_SRC}/geometry/HermiteEdgeGeometry.h"
     "${COLLISIONALGORITHM_SRC}/geometry/PointGeometry.h"
+    "${COLLISIONALGORITHM_SRC}/geometry/RadiusProfile.h"
     "${COLLISIONALGORITHM_SRC}/geometry/SubsetGeometry.h"
     "${COLLISIONALGORITHM_SRC}/geometry/TetrahedronGeometry.h"
     "${COLLISIONALGORITHM_SRC}/geometry/TriangleGeometry.h"
@@ -62,6 +64,7 @@ set(HEADER_FILES
     "${COLLISIONALGORITHM_SRC}/proximity/MechanicalProximity.h"
     "${COLLISIONALGORITHM_SRC}/proximity/MultiProximity.h"
     "${COLLISIONALGORITHM_SRC}/proximity/PointProximity.h"
+    "${COLLISIONALGORITHM_SRC}/proximity/SweptSurfaceProximity.h"
     "${COLLISIONALGORITHM_SRC}/proximity/TetrahedronProximity.h"
     "${COLLISIONALGORITHM_SRC}/proximity/TriangleProximity.h"
 
@@ -72,6 +75,7 @@ set(HEADER_FILES
     "${COLLISIONALGORITHM_SRC}/toolbox/EdgeToolBox.h"
     "${COLLISIONALGORITHM_SRC}/toolbox/HermiteEdgeToolBox.h"
     "${COLLISIONALGORITHM_SRC}/toolbox/PointToolBox.h"
+    "${COLLISIONALGORITHM_SRC}/toolbox/SweptSphere.h"
     "${COLLISIONALGORITHM_SRC}/toolbox/TetrahedronToolBox.h"
     "${COLLISIONALGORITHM_SRC}/toolbox/TriangleToolBox.h"
 )
