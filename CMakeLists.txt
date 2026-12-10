@@ -41,6 +41,7 @@ set(HEADER_FILES
     "${COLLISIONALGORITHM_SRC}/elements/TetrahedronElement.h"
     "${COLLISIONALGORITHM_SRC}/elements/TriangleElement.h"
 
+    "${COLLISIONALGORITHM_SRC}/filters/AxialFilter.h"
     "${COLLISIONALGORITHM_SRC}/filters/DistanceFilter.h"
 
     "${COLLISIONALGORITHM_SRC}/geometry/EdgeGeometry.h"
