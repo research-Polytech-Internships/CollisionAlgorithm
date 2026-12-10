@@ -74,6 +74,13 @@ Proximity Layer (EdgeProximity, TriangleProximity, etc.)
 
 ---
 
+### Components added since October 2026
+
+See `../README.md` for the table.  `ClosestProximityAlgorithm` (rod against surface or curve, with `matchPairs`,
+`mergeDuplicates`, `ccd`, `ccdContacts`); `SweptSphereAlgorithm` with `RadiusProfile` and `SweptSurfaceProximity` (volumes swept by a sphere); `HermiteEdgeGeometry` on
+`Rigid3d` frames; `AxialFilter` (keeps the pairs inside a tube, or the guide behind its base, by the axial part of the offset); toolboxes `ProximityKey`
+(pair identity from one step to the next), `DistanceDerivatives` (gradient and Hessian of a pair's distance), `TimeOfImpact` (continuous collision detection) and `SweptSphere`.
+
 ## ConstraintGeometry Repository
 
 ### Purpose

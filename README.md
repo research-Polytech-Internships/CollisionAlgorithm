@@ -132,6 +132,24 @@ equally spaced points per edge instead).  `distance` is the farthest accepted pa
 `MechanicalObject` in `Vec3d`: put it in a child node of the rod and map it (`IdentityMapping` from rigid frames).  See
 `examples/RodOnSurface.py`.
 
+## What the plugin contains
+
+Besides the needle algorithm (`InsertionAlgorithm`), the plugin now provides the detection side for rods, wires and tubes.  Options added to existing
+components are **off by default**.
+
+| Component | Purpose |
+|---|---|
+| `ClosestProximityAlgorithm` | closest pairs of a rod (points, edges or Hermite curves) against a surface or a curve; options `matchPairs` (stable pair identity), `mergeDuplicates`, `ccd` (report swept impacts), `ccdContacts` (add contacts found by a swept test), `projectiveIterations` |
+| `HermiteEdgeGeometry` and `HermiteEdgeProximity` (on `Rigid3d` frames) | cubic curve between two frames, exact Jacobian |
+| `toolbox/ProximityKey.h` | identity of a pair from one step to the next (`PairMatcher`) |
+| `toolbox/DistanceDerivatives.h` | distance, gradient and Hessian (frozen or with the projection term) of a pair |
+| `toolbox/TimeOfImpact.h`, `operations/TimeOfImpact` | continuous collision detection: point-triangle, edge-triangle, edge-edge, polyline |
+| `SweptSphereAlgorithm`, `RadiusProfile`, `SweptSurfaceProximity`, `toolbox/SweptSphere.h` | volumes swept by a sphere of linear radius: rod against point, triangles, curve; rod in a bore (`contained`) |
+| `AxialFilter` (`keep` = notBeyond, inside, behind) | filter on the axial part of the offset of a pair on a Hermite curve: drops the nodes that left the tip of a tube, keeps the guide behind its base |
+
+Known limits: the swept tests assume a fixed surface; the swept-sphere algorithm has no broad phase; `AxialFilter` `behind` is valid for a curve of one edge only.
+Unit tests are in `tests/unit` (15 executables); the swept-sphere volumes are tested in `HermiteEdgeTest`, the filter in `AxialFilterTest`.
+
 ## Acknowledgments
 This project builds upon the original repository from 
 [ICube Laboratory, University of Strasbourg](https://icube.unistra.fr/en/) 
