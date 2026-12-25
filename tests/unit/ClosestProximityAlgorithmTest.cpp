@@ -386,6 +386,82 @@ TEST_F(CcdContactsTest, HermiteCurves) {
     EXPECT_NEAR(x[2], 9.0, 1e-6);
 }
 
+// The surface moves too: its predicted positions are, like those of the rod, its rest positions.
+class CcdContactsMovingSurfaceTest : public CcdContactsTest {
+public:
+    static std::string floorGoingTo(const std::string& predicted, bool broadPhase) {
+        std::stringstream s;
+        s << "<Node name='surface'>"
+          << "<TriangleSetTopologyContainer name='topology' position='0 0 0  10 0 0  0 10 0  10 10 0' "
+             "triangles='0 1 2  1 3 2'/>"
+          << "<MechanicalObject name='state' template='Vec3d' position='0 0 0  10 0 0  0 10 0  10 10 0' rest_position='"
+          << predicted << "'/>"
+          << "<TriangleGeometry name='geometry' mstate='@state' topology='@topology'/>"
+          << (broadPhase ? "<AABBBroadPhase name='broadPhase' geometry='@geometry' nbox='4 4 2'/>" : "") << "</Node>";
+        return s.str();
+    }
+};
+
+TEST_F(CcdContactsMovingSurfaceTest, ASurfaceThatWouldCrossARodAtRestGivesPairs) {
+    for (bool broadPhase : {false, true}) {
+        auto* algorithm = loadRod("1 5 20  9 5 20", "1 5 20  9 5 20", "0 1", "distance='3' ccdContactDistance='2'",
+                                  floorGoingTo("0 0 40  10 0 40  0 10 40  10 10 40", broadPhase));
+        ASSERT_NE(algorithm, nullptr);
+        predict(algorithm);
+        const auto x = sortedX(algorithm);
+        ASSERT_EQ(x.size(), 2u) << "broad phase " << broadPhase;
+        EXPECT_NEAR(x[0], 1.0, 1e-6);
+        EXPECT_NEAR(x[1], 9.0, 1e-6);
+        for (const auto& pair : algorithm->d_output.getValue()) {
+            EXPECT_NEAR(pair.first->getPosition()[2], 20.0, 1e-9);  // both at their current positions
+            EXPECT_NEAR(pair.second->getPosition()[2], 0.0, 1e-9);
+        }
+        sofa::simulation::node::unload(root);
+        root.reset();
+    }
+}
+
+TEST_F(CcdContactsMovingSurfaceTest, NoPairWhenTheRodAndTheSurfaceMoveTogether) {
+    auto* algorithm = loadRod("1 5 5  9 5 5", "1 5 -995  9 5 -995", "0 1", "distance='3' ccdContactDistance='2'",
+                              floorGoingTo("0 0 -1000  10 0 -1000  0 10 -1000  10 10 -1000", true));
+    ASSERT_NE(algorithm, nullptr);
+    predict(algorithm);
+    EXPECT_EQ(algorithm->d_output.getValue().size(), 0u);
+}
+
+TEST_F(CcdContactsMovingSurfaceTest, NoPairWhenTheSurfaceLeavesThePathOfTheRod) {
+    // the rod reaches z = 0 half-way, when the floor has already gone 50 aside
+    auto* algorithm = loadRod("1 5 20  9 5 20", "1 5 -20  9 5 -20", "0 1", "distance='3' ccdContactDistance='0.5'",
+                              floorGoingTo("100 0 0  110 0 0  100 10 0  110 10 0", true));
+    ASSERT_NE(algorithm, nullptr);
+    predict(algorithm);
+    EXPECT_EQ(algorithm->d_output.getValue().size(), 0u);
+}
+
+TEST_F(CcdContactsMovingSurfaceTest, ThePairHoldsThePointOfTheSurfaceThatIsMet) {
+    // a point falls from (15, 5, 10) to (15, 5, -10) while the floor slides by 20 along x: they meet at t = 0.5, where
+    // the floor has slid by 10, so the material point met is the one that is now at x = 5
+    auto* algorithm = loadRod("15 5 10", "15 5 -10", "", "distance='3' ccdContactDistance='0.1' ccdTolerance='0.01'",
+                              floorGoingTo("20 0 0  30 0 0  20 10 0  30 10 0", true), "PointGeometry");
+    ASSERT_NE(algorithm, nullptr);
+    predict(algorithm);
+    const auto& output = algorithm->d_output.getValue();
+    ASSERT_EQ(output.size(), 1u);
+    const auto met = output[0].second->getPosition();
+    EXPECT_NEAR(met[0], 5.0, 0.3);  // the time of impact is conservative: up to 1 % of the gap early, plus 0.1
+    EXPECT_NEAR(met[1], 5.0, 1e-6);
+    EXPECT_NEAR(met[2], 0.0, 1e-9);
+}
+
+TEST_F(CcdContactsMovingSurfaceTest, ASlowRodAndASlowSurfaceCanMeet) {
+    // each moves by 0.8, less than distance - ccdContactDistance = 1, but toward each other: 1.6
+    auto* algorithm = loadRod("1 5 3.2  9 5 3.2", "1 5 2.4  9 5 2.4", "0 1", "distance='3' ccdContactDistance='2'",
+                              floorGoingTo("0 0 0.8  10 0 0.8  0 10 0.8  10 10 0.8", true));
+    ASSERT_NE(algorithm, nullptr);
+    predict(algorithm);
+    EXPECT_EQ(algorithm->d_numCcdContacts.getValue(), 2);
+}
+
 class CcdContactsLoopTest : public CcdContactsTest {
 public:
     void doSetUp() override {

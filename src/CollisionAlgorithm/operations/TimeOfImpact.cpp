@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <limits>
 #include <set>
+#include <tuple>
+#include <utility>
 
 namespace sofa::collisionalgorithm::Operations::TimeOfImpact {
 
@@ -44,19 +46,32 @@ Result movingAgainstTriangle(const BaseElement::SPtr& moving, const std::vector<
     return unsupported;
 }
 
-// Surface elements that a motion can reach: those whose bounding box overlaps the box swept by `points` moving by
-// `displacements`, inflated by `margin`. With a broad phase, only the elements of the cells that overlap that box are
-// looked at.
-std::set<BaseElement::SPtr> sweptCandidates(const std::vector<type::Vec3>& points,
-                                            const std::vector<type::Vec3>& displacements, BaseGeometry* surface,
-                                            double margin) {
+// Box swept by `points` moving by `displacements`.
+template <class Points>
+std::pair<type::Vec3, type::Vec3> sweptBox(const Points& points, const Points& displacements) {
     type::Vec3 lo = points[0], hi = points[0];
     for (unsigned i = 0; i < points.size(); i++)
-        for (const type::Vec3& p : {points[i], type::Vec3(points[i] + displacements[i])})
+        for (const type::Vec3& p : {type::Vec3(points[i]), type::Vec3(points[i] + displacements[i])})
             for (int a = 0; a < 3; a++) {
                 lo[a] = std::min(lo[a], p[a]);
                 hi[a] = std::max(hi[a], p[a]);
             }
+    return {lo, hi};
+}
+
+TriangleMotion verticesOf(const TriangleElement& triangle) {
+    return {triangle.getP0()->getPosition(), triangle.getP1()->getPosition(), triangle.getP2()->getPosition()};
+}
+
+// Surface elements that a motion can reach: those whose bounding box, swept by their own motion, overlaps the box swept
+// by `points` moving by `displacements`, inflated by `margin`. With a broad phase, only the elements of the cells that
+// overlap that box are looked at, inflated by the largest motion of the surface since the cells hold the elements at
+// their positions of the start of the step.
+std::set<BaseElement::SPtr> sweptCandidates(const std::vector<type::Vec3>& points,
+                                            const std::vector<type::Vec3>& displacements, BaseGeometry* surface,
+                                            double margin, const SurfaceMotion& surfaceMotion = SurfaceMotion()) {
+    type::Vec3 lo, hi;
+    std::tie(lo, hi) = sweptBox(points, displacements);
     for (int a = 0; a < 3; a++) {
         lo[a] -= margin;
         hi[a] += margin;
@@ -66,8 +81,13 @@ std::set<BaseElement::SPtr> sweptCandidates(const std::vector<type::Vec3>& point
     auto keepIfReachable = [&](const BaseElement::SPtr& element) {
         if (element == nullptr) return;
         const type::BoundingBox box = element->getBoundingBox();
+        type::Vec3 min = box.minBBox(), max = box.maxBBox();
+        if (surfaceMotion.displacement) {
+            if (const auto triangle = std::dynamic_pointer_cast<TriangleElement>(element))
+                std::tie(min, max) = sweptBox(verticesOf(*triangle), surfaceMotion.of(*triangle));
+        }
         for (int a = 0; a < 3; a++)
-            if (box.minBBox()[a] > hi[a] || box.maxBBox()[a] < lo[a]) return;
+            if (min[a] > hi[a] || max[a] < lo[a]) return;
         candidates.insert(element);
     };
 
@@ -77,7 +97,8 @@ std::set<BaseElement::SPtr> sweptCandidates(const std::vector<type::Vec3>& point
         return candidates;
     }
     const type::Vec3i nbox = broadPhase->getNbox();
-    type::Vec3i first = broadPhase->getBoxCoord(lo), last = broadPhase->getBoxCoord(hi);
+    const type::Vec3 reach(surfaceMotion.largest, surfaceMotion.largest, surfaceMotion.largest);
+    type::Vec3i first = broadPhase->getBoxCoord(lo - reach), last = broadPhase->getBoxCoord(hi + reach);
     for (int a = 0; a < 3; a++) {  // the indices of a point outside the grid are not bounded
         first[a] = std::max(0, std::min(nbox[a] - 1, first[a]));
         last[a] = std::max(0, std::min(nbox[a] - 1, last[a]));
@@ -103,17 +124,18 @@ void keepEarliest(FirstImpact& best, bool hit, double t) {
 // closest point is on an edge or a vertex that they share) are told apart by their positions, so that the result does
 // not change from one run to the next.
 BaseElement::SPtr closestTriangle(const std::set<BaseElement::SPtr>& candidates, const std::vector<toolbox_vec>& points,
-                                  const std::vector<toolbox_vec>& displacements, double t) {
-    const std::array<toolbox_vec, 3> still = {toolbox_vec(0, 0, 0), toolbox_vec(0, 0, 0), toolbox_vec(0, 0, 0)};
+                                  const std::vector<toolbox_vec>& displacements, double t,
+                                  const SurfaceMotion& surfaceMotion = SurfaceMotion()) {
     BaseElement::SPtr best;
     std::array<toolbox_vec, 3> bestVertices;
     double bestDistance = std::numeric_limits<double>::max();
     for (const BaseElement::SPtr& e : candidates) {
         const auto triangle = std::dynamic_pointer_cast<TriangleElement>(e);
         if (triangle == nullptr) continue;
-        const std::array<toolbox_vec, 3> vertices = {triangle->getP0()->getPosition(), triangle->getP1()->getPosition(),
-                                                     triangle->getP2()->getPosition()};
-        const double d = toolbox::ccd::polylineTriangleClosest(points, displacements, vertices, still, t).distance;
+        const std::array<toolbox_vec, 3> vertices = verticesOf(*triangle);
+        const double d =
+            toolbox::ccd::polylineTriangleClosest(points, displacements, vertices, surfaceMotion.of(*triangle), t)
+                .distance;
         const double tie = 1e-9 * (1.0 + d);
         if (best != nullptr && (d > bestDistance + tie || (d >= bestDistance - tie && !(vertices < bestVertices))))
             continue;
@@ -125,6 +147,25 @@ BaseElement::SPtr closestTriangle(const std::set<BaseElement::SPtr>& candidates,
 }
 
 }  // namespace
+
+TriangleMotion SurfaceMotion::of(const TriangleElement& triangle) const {
+    if (!displacement) return {type::Vec3(0, 0, 0), type::Vec3(0, 0, 0), type::Vec3(0, 0, 0)};
+    return {displacement(triangle.getP0()), displacement(triangle.getP1()), displacement(triangle.getP2())};
+}
+
+SurfaceMotion makeSurfaceMotion(BaseGeometry* surface,
+                                const std::function<type::Vec3(const BaseProximity::SPtr&)>& displacement) {
+    SurfaceMotion motion;
+    if (surface == nullptr || !displacement) return motion;
+    motion.displacement = displacement;
+    for (auto it = surface->begin(); !it->end(); it++) {
+        const auto triangle = std::dynamic_pointer_cast<TriangleElement>(it->element());
+        if (triangle == nullptr) continue;
+        for (const type::Vec3& d : motion.of(*triangle)) motion.largest = std::max(motion.largest, d.norm());
+    }
+    if (motion.largest == 0.0) motion.displacement = nullptr;
+    return motion;
+}
 
 FirstImpact findFirstImpact(const BaseElement::SPtr& moving, const std::vector<type::Vec3>& displacementMoving,
                             BaseGeometry* surface, double minDistance, double relativeTolerance) {
@@ -158,26 +199,25 @@ FirstImpact findFirstImpact(const BaseElement::SPtr& moving, const std::vector<t
 }
 
 FirstImpact findFirstImpactPolyline(const std::vector<type::Vec3>& points, const std::vector<type::Vec3>& displacements,
-                                    BaseGeometry* surface, double minDistance, double relativeTolerance) {
+                                    BaseGeometry* surface, double minDistance, double relativeTolerance,
+                                    const SurfaceMotion& surfaceMotion) {
     FirstImpact best;
     if (surface == nullptr || points.empty() || points.size() != displacements.size()) {
         best.supported = false;
         return best;
     }
-    const auto candidates = sweptCandidates(points, displacements, surface, minDistance);
+    const auto candidates = sweptCandidates(points, displacements, surface, minDistance, surfaceMotion);
     best.candidates = static_cast<unsigned>(candidates.size());
 
     const std::vector<toolbox_vec> pts(points.begin(), points.end()), dps(displacements.begin(), displacements.end());
-    const std::array<toolbox_vec, 3> still = {toolbox_vec(0, 0, 0), toolbox_vec(0, 0, 0), toolbox_vec(0, 0, 0)};
     for (const BaseElement::SPtr& e : candidates) {
         auto triangle = std::dynamic_pointer_cast<TriangleElement>(e);
         if (triangle == nullptr) continue;
-        const std::array<toolbox_vec, 3> v = {triangle->getP0()->getPosition(), triangle->getP1()->getPosition(),
-                                              triangle->getP2()->getPosition()};
-        const auto r = toolbox::ccd::polylineTriangle(pts, dps, v, still, minDistance, relativeTolerance);
+        const auto r = toolbox::ccd::polylineTriangle(pts, dps, verticesOf(*triangle), surfaceMotion.of(*triangle),
+                                                      minDistance, relativeTolerance);
         keepEarliest(best, r.hit, r.t);
     }
-    if (best.hit) best.surface = closestTriangle(candidates, pts, dps, best.t);
+    if (best.hit) best.surface = closestTriangle(candidates, pts, dps, best.t, surfaceMotion);
     return best;
 }
 

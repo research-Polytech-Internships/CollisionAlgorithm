@@ -14,9 +14,9 @@ This directory contains high-level algorithms that implement the `doDetection()`
 
 -   **`ClosestProximityAlgorithm`**: contact of a thin object (rod, wire, needle shaft) against a surface: for each element of `from`, the closest proximity on `dest` within `distance`. With `projective`, one pair per edge at its closest approach.
 
-    The detection looks at the positions at the start of the step, so a fast element can cross a thin surface without ever giving a pair. Two options use a continuous collision detection (`toolbox/TimeOfImpact.h`), both off by default and both for a surface that does not move during the step:
+    The detection looks at the positions at the start of the step, so a fast element can cross a thin surface without ever giving a pair. Two options use a continuous collision detection (`toolbox/TimeOfImpact.h`), both off by default. The surface can move and deform during the step (a deformable tissue); do not set `isStatic` on its broad phase in that case:
     -   `ccd` reports, after the fact, the elements whose path over the last step touched the surface (`numSweptImpacts`);
-    -   `ccdContacts` prevents the crossing: after the free motion of a `FreeMotionAnimationLoop`, a pair is added for every element without one whose motion comes within `ccdContactDistance` of the surface (`numCcdContacts`). Set `ccdContactDistance` to the `contactDistance` of the constraint, and `distance` to a finite value larger than it:
+    -   `ccdContacts` prevents the crossing: after the free motion of a `FreeMotionAnimationLoop`, a pair is added for every element without one whose motion comes within `ccdContactDistance` of the surface, itself moving to its free positions (`numCcdContacts`). Set `ccdContactDistance` to the `contactDistance` of the constraint, and `distance` to a finite value larger than it:
 
         ```xml
         <ClosestProximityAlgorithm name="Detect" from="@Rod/geom" dest="@Wall/geom" distance="6"

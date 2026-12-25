@@ -1,6 +1,7 @@
 // The TimeOfImpact operation on elements of real geometries.
 #include <CollisionAlgorithm/BaseGeometry.h>
 #include <CollisionAlgorithm/operations/TimeOfImpact.h>
+#include <CollisionAlgorithm/toolbox/TimeOfImpact.h>
 #include <gtest/gtest.h>
 #include <sofa/core/ExecParams.h>
 #include <sofa/simulation/Node.h>
@@ -185,6 +186,57 @@ TEST_F(TimeOfImpactBroadPhaseTest, SweptBoxesGiveTheSameFirstImpactAsExhaustiveS
     }
 }
 
+TEST_F(TimeOfImpactBroadPhaseTest, NoContactWithAMovingSurfaceIsMissed) {
+    const int n = 12;  // 288 triangles
+    auto root = SceneLoaderXML::loadFromMemory("scene", gridScene(n, 0).c_str());
+    ASSERT_NE(root, nullptr);
+    root->init(sofa::core::execparams::defaultInstance());
+    auto* g = dynamic_cast<BaseGeometry*>(root->getChild("surface")->getObject("geometry"));
+    ASSERT_NE(g, nullptr);
+    ASSERT_NE(g->getBroadPhase(), nullptr);
+
+    using sofa::type::Vec3;
+    std::mt19937 gen(11);
+    auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
+    int hits = 0, missed = 0, pruned = 0;
+    for (int s = 0; s < 300; s++) {
+        // a translation and a wave: every vertex has its own displacement
+        const Vec3 translation(u(-3, 3), u(-3, 3), u(-3, 3));
+        const double wave = u(-1, 1);
+        const auto motion =
+            Operations::TimeOfImpact::makeSurfaceMotion(g, [&](const BaseProximity::SPtr& vertex) -> Vec3 {
+                return translation + Vec3(0, 0, wave * std::sin(vertex->getPosition()[0]));
+            });
+        const Vec3 p(u(0, n), u(0, n), u(-3, 3));
+        const std::vector<Vec3> points = {p, p + Vec3(u(-1, 1), u(-1, 1), u(-0.3, 0.3))};
+        const std::vector<Vec3> displacements = {Vec3(u(-1, 1), u(-1, 1), u(-1, 1)),
+                                                 Vec3(u(-1, 1), u(-1, 1), u(-1, 1))};
+        const auto found =
+            Operations::TimeOfImpact::findFirstImpactPolyline(points, displacements, g, 0.05, 0.1, motion);
+
+        // the first contact seen by a dense sampling of the step, over all the triangles
+        double contact = 2.0;
+        for (auto it = g->begin(); !it->end(); it++) {
+            const auto triangle = std::dynamic_pointer_cast<TriangleElement>(it->element());
+            const std::array<Vec3, 3> vertices = {triangle->getP0()->getPosition(), triangle->getP1()->getPosition(),
+                                                  triangle->getP2()->getPosition()};
+            const auto moves = motion.of(*triangle);
+            for (int k = 0; k <= 200 && k / 200.0 < contact; k++)
+                if (toolbox::ccd::polylineTriangleClosest(points, displacements, vertices, moves, k / 200.0).distance <=
+                    0.05)
+                    contact = k / 200.0;
+        }
+        hits += contact <= 1.0;
+        if (contact <= 1.0 && (!found.hit || found.t > contact + 1e-12)) missed++;
+        if (found.candidates < 288u) pruned++;
+    }
+    EXPECT_EQ(missed, 0);
+    EXPECT_GT(hits, 50);
+    EXPECT_LT(hits, 250);
+    EXPECT_GT(pruned, 250);  // the search is not exhaustive itself
+    sofa::simulation::node::unload(root);
+}
+
 // The swept test inside ClosestProximityAlgorithm (option ccd).
 #include <CollisionAlgorithm/algorithm/ClosestProximityAlgorithm.h>
 
@@ -221,8 +273,8 @@ public:
         algorithm = dynamic_cast<ClosestProximityAlgorithm*>(root->getObject("algorithm"));
         ASSERT_NE(algorithm, nullptr);
     }
-    void move(const std::string& rod) {
-        ASSERT_TRUE(root->getChild("rod")->getObject("state")->findData("position")->read(rod));
+    void move(const std::string& positions, const char* node = "rod") {
+        ASSERT_TRUE(root->getChild(node)->getObject("state")->findData("position")->read(positions));
     }
 };
 
@@ -256,6 +308,25 @@ TEST_F(SweptDetectionTest, NoImpactWhenTheRodStaysAboveOrIsNotTested) {
     load("2 2 1  4 2 1  6 2 1", false, true);  // option off
     algorithm->doDetection();
     move("2 2 -1  4 2 -1  6 2 -1");
+    algorithm->doDetection();
+    EXPECT_EQ(algorithm->d_numSweptImpacts.getValue(), 0);
+}
+
+TEST_F(SweptDetectionTest, ReportsTheSurfaceThatWentThroughTheRod) {
+    load("2 2 1  4 2 1  6 2 1", true, false);
+    algorithm->doDetection();
+    move("0 0 2  10 0 2  0 10 2  10 10 2", "surface");  // the rod does not move
+    algorithm->doDetection();
+    EXPECT_EQ(algorithm->d_numSweptImpacts.getValue(), 2);
+    EXPECT_NEAR(algorithm->d_sweptImpactTime.getValue(), 0.5, 0.06);
+}
+
+TEST_F(SweptDetectionTest, NoImpactWhenTheRodAndTheSurfaceMoveTogether) {
+    load("2 2 1  4 2 1  6 2 1", true, false);
+    algorithm->doDetection();
+    // 10 up: going back, the rod would cross a surface that stays at its current height
+    move("2 2 11  4 2 11  6 2 11");
+    move("0 0 10  10 0 10  0 10 10  10 10 10", "surface");
     algorithm->doDetection();
     EXPECT_EQ(algorithm->d_numSweptImpacts.getValue(), 0);
 }

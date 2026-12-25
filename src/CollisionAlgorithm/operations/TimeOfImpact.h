@@ -6,6 +6,8 @@
 #include <CollisionAlgorithm/elements/PointElement.h>
 #include <CollisionAlgorithm/elements/TriangleElement.h>
 
+#include <array>
+#include <functional>
 #include <vector>
 
 namespace sofa::collisionalgorithm::Operations::TimeOfImpact {
@@ -57,22 +59,40 @@ struct FirstImpact {
 /**
  * Earliest impact of a moving element (point or edge, vertex displacements given) against a STATIC surface geometry.
  * Candidates are the surface elements whose bounding box overlaps the box swept by the element over the step, inflated
- * by minDistance; the broad phase of the surface, if any, limits the elements looked at. For a deforming surface, call
- * the operation directly with the displacements of its vertices.
+ * by minDistance; the broad phase of the surface, if any, limits the elements looked at. For a moving surface,
+ * see findFirstImpactPolyline.
  */
 SOFA_COLLISIONALGORITHM_API FirstImpact findFirstImpact(const BaseElement::SPtr& moving,
                                                         const std::vector<type::Vec3>& displacementMoving,
                                                         BaseGeometry* surface, double minDistance = 0.0,
                                                         double relativeTolerance = 0.1);
 
+/// Displacements of the vertices of a triangle, in the order P0, P1, P2.
+typedef std::array<type::Vec3, 3> TriangleMotion;
+
+/// Motion of the triangles of a surface over the step. A default-constructed one is that of a surface at rest.
+struct SOFA_COLLISIONALGORITHM_API SurfaceMotion {
+    std::function<type::Vec3(const BaseProximity::SPtr&)> displacement;  ///< of a vertex; empty: at rest
+    double largest = 0.0;  ///< largest displacement of a vertex, which bounds how far a triangle can come from
+
+    TriangleMotion of(const TriangleElement& triangle) const;
+};
+
+/// Motion of the triangles of `surface` given by the displacement of each vertex (at rest if none of them moves).
+SOFA_COLLISIONALGORITHM_API SurfaceMotion
+makeSurfaceMotion(BaseGeometry* surface, const std::function<type::Vec3(const BaseProximity::SPtr&)>& displacement);
+
 /**
  * Same as findFirstImpact for a polyline given by explicit points, each with its displacement (a point, an edge, or a
- * Hermite curve sampled at the start of the step) against the TRIANGLES of a static surface. See
- * toolbox::ccd::polylineTriangle for what the sampling does and does not cover.
+ * Hermite curve sampled at the start of the step) against the TRIANGLES of a surface, at rest or moving
+ * by `surfaceMotion` (each vertex on a straight line). The positions of the elements, and the broad phase of the
+ * surface if any, are those of the start of the step. See toolbox::ccd::polylineTriangle for what the sampling does and
+ * does not cover.
  */
 SOFA_COLLISIONALGORITHM_API FirstImpact findFirstImpactPolyline(const std::vector<type::Vec3>& points,
                                                                 const std::vector<type::Vec3>& displacements,
                                                                 BaseGeometry* surface, double minDistance = 0.0,
-                                                                double relativeTolerance = 0.1);
+                                                                double relativeTolerance = 0.1,
+                                                                const SurfaceMotion& surfaceMotion = SurfaceMotion());
 
 }  // namespace sofa::collisionalgorithm::Operations::TimeOfImpact

@@ -196,7 +196,7 @@ ClosestProximityAlgorithm::ClosestProximityAlgorithm()
                                     "Surface elements tested by the swept tests (with ccd).")),
       d_ccdContacts(initData(&d_ccdContacts, false, "ccdContacts",
                              "Add pairs for the elements without one whose free motion comes within "
-                             "'ccdContactDistance' of 'dest' (needs a FreeMotionAnimationLoop, static surface).")),
+                             "'ccdContactDistance' of 'dest' (needs a FreeMotionAnimationLoop).")),
       d_ccdContactDistance(initData(&d_ccdContactDistance, 0.0, "ccdContactDistance",
                                     "Separation at which the free motion gives a pair (with ccdContacts): use the "
                                     "contactDistance of the constraint.")),
@@ -355,8 +355,16 @@ void ClosestProximityAlgorithm::detectSweptImpacts() {
     d_numSweptCandidates.setValue(0);
     if (!d_ccd.getValue() || l_from == nullptr || l_dest == nullptr) {
         m_previousPositions.clear();
+        m_previousSurface.clear();
         return;
     }
+    // a vertex without history (first detection, topological change) is taken as at rest
+    const auto surfaceMotion =
+        Operations::TimeOfImpact::makeSurfaceMotion(l_dest.get(), [this](const BaseProximity::SPtr& vertex) {
+            const auto previous = m_previousSurface.find(vertex.get());
+            if (previous == m_previousSurface.end()) return type::Vec3(0, 0, 0);
+            return type::Vec3(previous->second - vertex->getPosition());
+        });
     int impacts = 0;
     unsigned candidates = 0;
     double latest = -1.0;
@@ -375,15 +383,20 @@ void ClosestProximityAlgorithm::detectSweptImpacts() {
             back[k] = previous->second[k] - points[k];
             moved = std::max(moved, back[k].norm());
         }
-        if (moved == 0.0) continue;
+        if (moved == 0.0 && surfaceMotion.largest == 0.0) continue;
         const auto r = Operations::TimeOfImpact::findFirstImpactPolyline(
-            points, back, l_dest.get(), d_ccdMinDistance.getValue(), d_ccdTolerance.getValue());
+            points, back, l_dest.get(), d_ccdMinDistance.getValue(), d_ccdTolerance.getValue(), surfaceMotion);
         candidates += r.candidates;
         if (!r.hit) continue;
         impacts++;
         latest = std::max(latest, 1.0 - r.t);  // reversed time: the earliest in reverse is the latest in forward time
     }
     m_previousPositions = std::move(now);
+    m_previousSurface.clear();
+    for (auto it = l_dest->begin(); !it->end(); it++)
+        if (const auto triangle = std::dynamic_pointer_cast<TriangleElement>(it->element()))
+            for (const auto& vertex : {triangle->getP0(), triangle->getP1(), triangle->getP2()})
+                m_previousSurface[vertex.get()] = vertex->getPosition();
     d_numSweptImpacts.setValue(impacts);
     d_sweptImpactTime.setValue(latest);
     d_numSweptCandidates.setValue(static_cast<int>(candidates));
@@ -397,8 +410,12 @@ void ClosestProximityAlgorithm::addCcdContacts(core::VecCoordId predicted) {
 
     const auto createCenterProximity = Operations::CreateCenterProximity::Operation::get(itFrom->getTypeInfo());
     const auto projectOnDest = Operations::Project::Operation::get(l_dest);
-    // An element that moves less than this cannot come within ccdContactDistance from farther than the reach of the
-    // detection.
+    const auto surfaceMotion =
+        Operations::TimeOfImpact::makeSurfaceMotion(l_dest.get(), [predicted](const BaseProximity::SPtr& vertex) {
+            return type::Vec3(vertex->getPosition(predicted) - vertex->getPosition());
+        });
+    // An element and a surface that move less than this, together, cannot come within ccdContactDistance from farther
+    // than the reach of the detection.
     const double detectedMotion = getMaxDistance() - d_ccdContactDistance.getValue();
 
     auto& output = *d_output.beginEdit();
@@ -414,27 +431,31 @@ void ClosestProximityAlgorithm::addCcdContacts(core::VecCoordId predicted) {
             motion[k] -= points[k];
             largestMotion = std::max(largestMotion, motion[k].norm());
         }
-        if (largestMotion <= detectedMotion) continue;
+        if (largestMotion + surfaceMotion.largest <= detectedMotion) continue;
 
-        if (!addImpactPair(element, points, motion, 0.0, 1.0, createCenterProximity, projectOnDest, output)) continue;
+        if (!addImpactPair(element, points, motion, surfaceMotion, 0.0, 1.0, createCenterProximity, projectOnDest,
+                           output))
+            continue;
         if (points.size() == 1) continue;
         // Each end on its own: it can arrive later than the first point of the element that touches the surface (an
         // element that lands flat, or that turns while it arrives).
-        addImpactPair(element, {points.front()}, {motion.front()}, 0.0, 0.0, createCenterProximity, projectOnDest,
-                      output);
-        addImpactPair(element, {points.back()}, {motion.back()}, 1.0, 1.0, createCenterProximity, projectOnDest,
-                      output);
+        addImpactPair(element, {points.front()}, {motion.front()}, surfaceMotion, 0.0, 0.0, createCenterProximity,
+                      projectOnDest, output);
+        addImpactPair(element, {points.back()}, {motion.back()}, surfaceMotion, 1.0, 1.0, createCenterProximity,
+                      projectOnDest, output);
     }
     d_numCcdContacts.setValue(static_cast<int>(output.size() - detected));
     d_output.endEdit();
 }
 
 bool ClosestProximityAlgorithm::addImpactPair(const BaseElement::SPtr& element, const std::vector<type::Vec3>& points,
-                                              const std::vector<type::Vec3>& motion, double uFirst, double uLast,
+                                              const std::vector<type::Vec3>& motion,
+                                              const Operations::TimeOfImpact::SurfaceMotion& surfaceMotion,
+                                              double uFirst, double uLast,
                                               const Operations::CreateCenterProximity::FUNC& centerProximity,
                                               const Operations::Project::FUNC& projectOnDest, AlgorithmOutput& output) {
     const auto impact = Operations::TimeOfImpact::findFirstImpactPolyline(
-        points, motion, l_dest.get(), d_ccdContactDistance.getValue(), d_ccdTolerance.getValue());
+        points, motion, l_dest.get(), d_ccdContactDistance.getValue(), d_ccdTolerance.getValue(), surfaceMotion);
     if (!impact.hit) return false;
     const auto triangle = std::dynamic_pointer_cast<TriangleElement>(impact.surface);
     if (triangle == nullptr) return false;
@@ -442,15 +463,24 @@ bool ClosestProximityAlgorithm::addImpactPair(const BaseElement::SPtr& element, 
     // where the moving points are the closest to that triangle at the time of impact
     const std::array<type::Vec3, 3> vertices = {triangle->getP0()->getPosition(), triangle->getP1()->getPosition(),
                                                 triangle->getP2()->getPosition()};
-    const std::array<type::Vec3, 3> still = {type::Vec3(0, 0, 0), type::Vec3(0, 0, 0), type::Vec3(0, 0, 0)};
-    const auto at = toolbox::ccd::polylineTriangleClosest(points, motion, vertices, still, impact.t);
+    const auto displacements = surfaceMotion.of(*triangle);
+    const auto at = toolbox::ccd::polylineTriangleClosest(points, motion, vertices, displacements, impact.t);
     type::Vec3 position = points[at.segment] + motion[at.segment] * impact.t;
     if (points.size() > 1) {
         const type::Vec3 next = points[at.segment + 1] + motion[at.segment + 1] * impact.t;
         position += (next - position) * at.s;
     }
 
-    // the same material point as a proximity of `from`, and its closest point on the surface
+    // the point of the triangle that is met, brought back with the triangle to the current positions
+    if (surfaceMotion.displacement) {
+        std::array<type::Vec3, 3> met;
+        for (int k = 0; k < 3; k++) met[k] = vertices[k] + displacements[k] * impact.t;
+        const type::Vec3 weights = toolbox::ccd::barycentricCoordinates(
+            toolbox::ccd::closestPointOnTriangle(position, met[0], met[1], met[2]), met[0], met[1], met[2]);
+        position = vertices[0] * weights[0] + vertices[1] * weights[1] + vertices[2] * weights[2];
+    }
+
+    // the same material points as proximities of `from` and of the surface
     BaseProximity::SPtr sample;
     if (std::dynamic_pointer_cast<PointElement>(element)) {
         sample = centerProximity(element);

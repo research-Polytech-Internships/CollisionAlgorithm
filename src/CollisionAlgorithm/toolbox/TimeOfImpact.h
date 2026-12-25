@@ -47,6 +47,16 @@ inline Vec3 closestPointOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, 
     return a + ab * (vb * denom) + ac * (vc * denom);
 }
 
+/// Barycentric coordinates in the triangle (a, b, c) of a point `p` of its plane (the vertex a if it is degenerate).
+inline Vec3 barycentricCoordinates(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
+    const Vec3 ab = b - a, ac = c - a, ap = p - a;
+    const double d00 = ab * ab, d01 = ab * ac, d11 = ac * ac, d20 = ap * ab, d21 = ap * ac;
+    const double denom = d00 * d11 - d01 * d01;
+    if (denom <= 0) return Vec3(1, 0, 0);
+    const double v = (d11 * d20 - d01 * d21) / denom, w = (d00 * d21 - d01 * d20) / denom;
+    return Vec3(1.0 - v - w, v, w);
+}
+
 inline double pointTriangleDistance(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
     return (p - closestPointOnTriangle(p, a, b, c)).norm();
 }
@@ -174,14 +184,31 @@ TimeOfImpactResult advance(DistanceFunc&& distance, double speedBound, double mi
     return res;
 }
 
+/**
+ * Upper bound of the rate at which two primitives, given by the displacements of their vertices, can approach. A
+ * translation common to both does not change their distance: the bound is the smallest of the ones obtained with the
+ * displacements as they are and relative to the mean displacement of the second primitive (as in C-IPC). Without it,
+ * two primitives carried together by a large motion would need many steps, up to a false impact at `maxIterations`.
+ */
+template <class First, class Second>
+double approachSpeedBound(const First& first, const Second& second) {
+    Vec3 mean(0, 0, 0);
+    for (const auto& d : second) mean += d;
+    mean /= static_cast<double>(second.size());
+    auto largest = [](const auto& displacements, const Vec3& origin) {
+        double v = 0;
+        for (const auto& d : displacements) v = std::max(v, (d - origin).norm());
+        return v;
+    };
+    const Vec3 zero(0, 0, 0);
+    return std::min(largest(first, zero) + largest(second, zero), largest(first, mean) + largest(second, mean));
+}
+
 /// Time of impact of a point and a triangle. dx are the displacements over the step.
 inline TimeOfImpactResult pointTriangle(const Vec3& p, const Vec3& dp, const std::array<Vec3, 3>& tri,
                                         const std::array<Vec3, 3>& dtri, double minDistance = 0.0,
                                         double relativeTolerance = 0.1, int maxIterations = 1000) {
-    // additive bound: the point and the fastest vertex move toward each other at most at the sum of their speeds
-    double vt = 0;
-    for (const auto& d : dtri) vt = std::max(vt, d.norm());
-    const double bound = dp.norm() + vt;
+    const double bound = approachSpeedBound(std::array<Vec3, 1>{dp}, dtri);
     auto dist = [&](double t) {
         return pointTriangleDistance(p + dp * t, tri[0] + dtri[0] * t, tri[1] + dtri[1] * t, tri[2] + dtri[2] * t);
     };
@@ -193,28 +220,21 @@ inline TimeOfImpactResult edgeTriangle(const std::array<Vec3, 2>& edge, const st
                                        const std::array<Vec3, 3>& tri, const std::array<Vec3, 3>& dtri,
                                        double minDistance = 0.0, double relativeTolerance = 0.1,
                                        int maxIterations = 1000) {
-    // each point of the segment moves at most at max(|dedge|); each point of the triangle at most at max(|dtri|)
-    double ve = 0, vt = 0;
-    for (const auto& d : dedge) ve = std::max(ve, d.norm());
-    for (const auto& d : dtri) vt = std::max(vt, d.norm());
     auto dist = [&](double t) {
         return segmentTriangleDistance(edge[0] + dedge[0] * t, edge[1] + dedge[1] * t, tri[0] + dtri[0] * t,
                                        tri[1] + dtri[1] * t, tri[2] + dtri[2] * t);
     };
-    return advance(dist, ve + vt, minDistance, relativeTolerance, maxIterations);
+    return advance(dist, approachSpeedBound(dedge, dtri), minDistance, relativeTolerance, maxIterations);
 }
 
 /// Time of impact of two edges (both may move: deformable tissue, edge against edge).
 inline TimeOfImpactResult edgeEdge(const std::array<Vec3, 2>& e1, const std::array<Vec3, 2>& d1,
                                    const std::array<Vec3, 2>& e2, const std::array<Vec3, 2>& d2,
                                    double minDistance = 0.0, double relativeTolerance = 0.1, int maxIterations = 1000) {
-    double v1 = 0, v2 = 0;
-    for (const auto& d : d1) v1 = std::max(v1, d.norm());
-    for (const auto& d : d2) v2 = std::max(v2, d.norm());
     auto dist = [&](double t) {
         return segmentSegmentDistance(e1[0] + d1[0] * t, e1[1] + d1[1] * t, e2[0] + d2[0] * t, e2[1] + d2[1] * t);
     };
-    return advance(dist, v1 + v2, minDistance, relativeTolerance, maxIterations);
+    return advance(dist, approachSpeedBound(d1, d2), minDistance, relativeTolerance, maxIterations);
 }
 
 /// Closest approach of a polyline and a triangle: the closest segment and the parameter on it.
@@ -254,11 +274,8 @@ inline TimeOfImpactResult polylineTriangle(const std::vector<Vec3>& points, cons
                                            int maxIterations = 1000) {
     TimeOfImpactResult none;
     if (points.size() != displacements.size() || points.empty()) return none;
-    double vp = 0, vt = 0;
-    for (const auto& d : displacements) vp = std::max(vp, d.norm());
-    for (const auto& d : dtri) vt = std::max(vt, d.norm());
     auto dist = [&](double t) { return polylineTriangleClosest(points, displacements, tri, dtri, t).distance; };
-    return advance(dist, vp + vt, minDistance, relativeTolerance, maxIterations);
+    return advance(dist, approachSpeedBound(displacements, dtri), minDistance, relativeTolerance, maxIterations);
 }
 
 }  // namespace sofa::collisionalgorithm::toolbox::ccd

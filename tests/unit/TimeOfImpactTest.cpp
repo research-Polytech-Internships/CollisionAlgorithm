@@ -289,3 +289,45 @@ TEST(TimeOfImpactTest, PolylineTriangle) {
     EXPECT_TRUE(ccd::polylineTriangle({Vec3(0, -0.4, 1)}, {Vec3(0, 0, -2)}, kFloor, kStill).hit);
     EXPECT_FALSE(ccd::polylineTriangle(pts, {Vec3(0, 0, -2)}, kFloor, kStill).hit);
 }
+
+TEST(TimeOfImpactTest, PrimitivesThatMoveTogetherDoNotMeet) {
+    // a common translation, large compared with the gap, does not bring them closer
+    const Vec3 far(300, -200, 1000);
+    const Tri triFar = {far, far, far};
+    const Seg above = {Vec3(-0.3, -0.5, 0.01), Vec3(0.3, -0.5, 0.01)}, segFar = {far, far};
+    const auto point = ccd::pointTriangle(above[0], far, kFloor, triFar);
+    const auto edge = ccd::edgeTriangle(above, segFar, kFloor, triFar);
+    const auto edges = ccd::edgeEdge(above, segFar, {kFloor[0], kFloor[1]}, segFar);
+    const auto polyline = ccd::polylineTriangle({above[0], above[1]}, {far, far}, kFloor, triFar);
+    for (const auto& r : {point, edge, edges, polyline}) {
+        EXPECT_FALSE(r.hit);
+        EXPECT_LE(r.iterations, 2);
+    }
+}
+
+TEST(TimeOfImpactTest, ACommonTranslationDoesNotHideAnImpact) {
+    // random motions with and without a common translation: never later than the first contact seen by sampling
+    Rng rng;
+    int hits = 0, tooLate = 0;
+    for (int n = 0; n < 3000; n++) {
+        const Vec3 common = rng.v(-20, 20);
+        std::vector<Vec3> rod(3), drod(3);
+        for (int k = 0; k < 3; k++) {
+            rod[k] = rng.v(-1, 1);
+            drod[k] = common + rng.v(-1, 1);
+        }
+        Tri tri, dtri;
+        for (int k = 0; k < 3; k++) {
+            tri[k] = rng.v(-1, 1);
+            dtri[k] = common + rng.v(-1, 1);
+        }
+        const auto r = ccd::polylineTriangle(rod, drod, tri, dtri, 0.03, 0.1);
+        const double ts = firstContactBySampling(
+            [&](double t) { return ccd::polylineTriangleClosest(rod, drod, tri, dtri, t).distance; }, 0.03, 1000);
+        hits += r.hit;
+        if (ts >= 0 && (!r.hit || r.t > ts + 1e-12)) tooLate++;
+    }
+    EXPECT_EQ(tooLate, 0);
+    EXPECT_GT(hits, 300);
+    EXPECT_LT(hits, 2700);
+}
