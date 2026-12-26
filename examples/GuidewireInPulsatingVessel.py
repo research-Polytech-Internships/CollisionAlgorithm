@@ -12,7 +12,7 @@ import Sofa
 WIRE_RADIUS = 0.4
 WIRE_LENGTH = 100.0
 WIRE_BEAMS = 40
-WIRE_YOUNG = 1e7           # 10 GPa
+WIRE_YOUNG = 1e6           # 1 GPa; ten times stiffer, the wire crosses the wall as soon as dt exceeds 0.005
 PUSH_LENGTH = 70.0
 PUSH_SPEED = 100.0
 
@@ -72,7 +72,6 @@ def createScene(root):
     root.addObject("VisualStyle", displayFlags="showVisualModels showBehaviorModels showCollisionModels showWireframe")
     root.addObject("FreeMotionAnimationLoop")
     root.addObject("BlockGaussSeidelConstraintSolver", tolerance=1e-6, maxIterations=500)
-    root.addObject("CollisionLoop")
 
     # the wire starts straight, its tip 5 mm inside the vessel
     nodes = [[5.0 - WIRE_LENGTH + i * WIRE_LENGTH / WIRE_BEAMS, 0.0, 0.0] for i in range(WIRE_BEAMS + 1)]
@@ -115,5 +114,7 @@ def createScene(root):
     root.addObject("SecondDirection", name="direction", handler="@Vessel/normals")
     root.addObject("ConstraintUnilateral", name="contact", input="@detection.collisionOutput", directions="@direction",
                    mu=0.05, frictionCone=True, contactDistance=WIRE_RADIUS)
+    # CollisionLoop detects the contacts when the step begins: what moves at that moment must come before it
     root.addObject(Motion(base.state, vessel.state, name="motion"))
+    root.addObject("CollisionLoop")
     return root

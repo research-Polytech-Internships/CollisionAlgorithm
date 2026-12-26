@@ -132,7 +132,8 @@ equally spaced points per edge instead).  `distance` is the farthest accepted pa
 `MechanicalObject` in `Vec3d`: put it in a child node of the rod and map it (`IdentityMapping` from rigid frames).  See
 `examples/RodOnSurface.py`. For a surface that moves, with a `BVHBroadPhase`: `examples/RodOnMembrane.py` (membrane),
 `examples/RodOnTissue.py` (skin mapped on a finite element block) and `examples/GuidewireInPulsatingVessel.py` (wall
-whose motion is imposed).
+whose motion is imposed). A controller that moves a surface at the beginning of a step must be added before the
+`CollisionLoop`, which detects the contacts at that same event: otherwise they are those of the previous position.
 
 Choose the broad phase of the surface from its motion:
 - **it moves or deforms**: `BVHBroadPhase`, a tree of boxes that is only updated at each step;

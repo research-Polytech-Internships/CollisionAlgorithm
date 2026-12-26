@@ -53,7 +53,6 @@ def createScene(root):
     root.addObject("VisualStyle", displayFlags="showVisualModels showBehaviorModels showCollisionModels showWireframe")
     root.addObject("FreeMotionAnimationLoop")
     root.addObject("BlockGaussSeidelConstraintSolver", tolerance=1e-6, maxIterations=500)
-    root.addObject("CollisionLoop")
 
     # the rod starts 1 mm above the tissue; its base is outside the block
     nodes = [[-20.0 + i * ROD_LENGTH / ROD_BEAMS, -8.0, TISSUE[2] + ROD_RADIUS + 1.0] for i in range(ROD_BEAMS + 1)]
@@ -85,7 +84,6 @@ def createScene(root):
     tissue.addObject("EulerImplicitIntegrationScheme", rayleighStiffness=0.05, rayleighMass=0.0)
     tissue.addObject("SparseLDLSolver", name="linearSolver", template="CompressedRowSparseMatrixMat3x3d")
     tissue.addObject("TetrahedronSetTopologyContainer", name="topology", position="@../Grid/hexahedra.position")
-    tissue.addObject("TetrahedronSetTopologyModifier")
     tissue.addObject("Hexa2TetraTopologicalMapping", input="@../Grid/hexahedra", output="@topology")
     tissue.addObject("MechanicalObject", name="state", template="Vec3d")
     tissue.addObject("UniformMass", totalMass=0.1)
@@ -116,4 +114,5 @@ def createScene(root):
     root.addObject("ConstraintUnilateral", name="contact", input="@detection.collisionOutput", directions="@direction",
                    mu=0.3, frictionCone=True, contactDistance=ROD_RADIUS)
     root.addObject(Motion(base.state, name="motion"))
+    root.addObject("CollisionLoop")
     return root
