@@ -90,6 +90,7 @@ public:
         buildEdgeElements();
         buildTriangleElements();
         buildTetrahedronElements();
+        if (m_broadPhase) m_broadPhase->initBroadPhase();  // it held the previous elements
         prepareDetection();
     }
 

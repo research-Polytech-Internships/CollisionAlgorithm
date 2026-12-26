@@ -48,6 +48,7 @@ Proximity Layer (EdgeProximity, TriangleProximity, etc.)
 4. **Broad-Phase System** - AABB spatial hashing:
    - Partitions space into 8×8×8 grid
    - Supports multithreading and SAT-based intersection tests
+   - Tree of bounding boxes (`BVHBroadPhase`) for a surface that moves
 
 5. **Generic Operation Framework** - Type-dispatched operations:
    - `Project`: Find closest point on element

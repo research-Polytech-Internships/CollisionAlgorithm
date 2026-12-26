@@ -22,4 +22,5 @@ The base class provides multiple methods for assigning elements to cells, contro
 ## Concrete Implementations
 
 -   **`AABBBroadPhase`**: The standard implementation, which uses a `std::map` to store the grid cells. This is memory-efficient if the grid is sparse (many empty cells).
+-   **`BVHBroadPhase`**: Not a grid but a tree of bounding boxes, for a surface that moves. It is built once, when the elements are created, and each update only computes the boxes again. It answers two questions: `visitBox` (the elements that touch a box) and `visitClosest` (the elements around a point, the closest ones first). For the code that only knows grids, it is a grid of one cell that holds every element: correct, but without any gain.
 -   **`FullAABBBroadPhase`**: An alternative implementation that uses a 3D `std::vector` to store the grid. This can be faster but uses more memory, as it allocates space for every cell regardless of whether it is empty or not.

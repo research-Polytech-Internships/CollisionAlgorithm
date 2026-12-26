@@ -68,9 +68,11 @@ public:
 
             m_elements.push_back(iter->element());
         }
+        if (auto* broadPhase = this->getBroadPhase()) broadPhase->initBroadPhase();
     }
 
     void prepareDetection() override {
+        if (auto* broadPhase = this->getBroadPhase()) broadPhase->updateBroadPhase();
     }
 
     ElementIterator::SPtr begin(unsigned id = 0) const override {

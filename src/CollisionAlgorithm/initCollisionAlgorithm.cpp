@@ -23,6 +23,7 @@ extern void registerClosestProximityAlgorithm(sofa::core::ObjectFactory* factory
 
 // BroadPhase
 extern void registerAABBBroadPhase(sofa::core::ObjectFactory* factory);
+extern void registerBVHBroadPhase(sofa::core::ObjectFactory* factory);
 extern void registerFullAABBBroadPhase(sofa::core::ObjectFactory* factory);
 
 // Distance Filters
@@ -92,6 +93,7 @@ void registerObjects(sofa::core::ObjectFactory* factory) {
     registerClosestProximityAlgorithm(factory);
     // Register BroadPhase
     registerAABBBroadPhase(factory);
+    registerBVHBroadPhase(factory);
     registerFullAABBBroadPhase(factory);
     // Register Distance Filters
     registerDistanceFilter(factory);

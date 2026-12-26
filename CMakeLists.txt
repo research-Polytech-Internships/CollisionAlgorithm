@@ -33,6 +33,7 @@ set(HEADER_FILES
     "${COLLISIONALGORITHM_SRC}/algorithm/SweptSphereAlgorithm.h"
 
     "${COLLISIONALGORITHM_SRC}/broadphase/AABBBroadPhase.h"
+    "${COLLISIONALGORITHM_SRC}/broadphase/BVHBroadPhase.h"
     "${COLLISIONALGORITHM_SRC}/broadphase/FullAABBBroadPhase.h"
 
     "${COLLISIONALGORITHM_SRC}/elements/EdgeElement.h"
@@ -91,6 +92,7 @@ set(SOURCE_FILES
     "${COLLISIONALGORITHM_SRC}/algorithm/InsertionAlgorithm.cpp"
 
     "${COLLISIONALGORITHM_SRC}/broadphase/AABBBroadPhase.cpp"
+    "${COLLISIONALGORITHM_SRC}/broadphase/BVHBroadPhase.cpp"
     "${COLLISIONALGORITHM_SRC}/broadphase/FullAABBBroadPhase.cpp"
 
     "${COLLISIONALGORITHM_SRC}/elements/EdgeElement.cpp"
