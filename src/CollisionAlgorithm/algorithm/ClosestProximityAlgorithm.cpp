@@ -31,7 +31,6 @@ void registerClosestProximityAlgorithm(sofa::core::ObjectFactory* factory) {
 
 namespace {
 
-constexpr int kHermiteSamples = 8;  ///< segments used to sweep a Hermite curve
 constexpr double kInverseGoldenRatio = 0.6180339887498949;
 
 /// Proximity at the parameter t of an element that has one: a straight edge, or a Hermite curve if `hermite`.
@@ -40,18 +39,11 @@ BaseProximity::SPtr proximityAlong(const BaseElement::SPtr& element, double t, b
     return EdgeProximity::create(std::static_pointer_cast<EdgeElement>(element), 1.0 - t, t);
 }
 
-/// Points that describe an element along its length, in the positions `v`: the vertices of a point or of an edge,
-/// kHermiteSamples + 1 samples of a Hermite curve. Empty for any other element.
+/// Points that describe an element along its length, in the positions `v` (see sweptPoints).
 std::vector<type::Vec3> elementPoints(const BaseElement::SPtr& element, core::VecCoordId v) {
     std::vector<type::Vec3> points;
-    if (const auto hermite = std::dynamic_pointer_cast<HermiteEdgeElement>(element)) {
-        for (int k = 0; k <= kHermiteSamples; k++)
-            points.push_back(HermiteEdgeProximity::create(hermite, double(k) / kHermiteSamples)->getPosition(v));
-    } else if (const auto edge = std::dynamic_pointer_cast<EdgeElement>(element)) {
-        points = {edge->getP0()->getPosition(v), edge->getP1()->getPosition(v)};
-    } else if (const auto point = std::dynamic_pointer_cast<PointElement>(element)) {
-        points = {point->getP0()->getPosition(v)};
-    }
+    for (const BaseProximity::SPtr& point : Operations::TimeOfImpact::sweptPoints(element))
+        points.push_back(point->getPosition(v));
     return points;
 }
 

@@ -1,4 +1,6 @@
+#include <CollisionAlgorithm/elements/HermiteEdgeElement.h>
 #include <CollisionAlgorithm/operations/TimeOfImpact.h>
+#include <CollisionAlgorithm/proximity/HermiteEdgeProximity.h>
 #include <CollisionAlgorithm/toolbox/TimeOfImpact.h>
 
 #include <algorithm>
@@ -219,6 +221,62 @@ FirstImpact findFirstImpactPolyline(const std::vector<type::Vec3>& points, const
     }
     if (best.hit) best.surface = closestTriangle(candidates, pts, dps, best.t, surfaceMotion);
     return best;
+}
+
+std::vector<BaseProximity::SPtr> sweptPoints(const BaseElement::SPtr& element) {
+    constexpr int hermiteSegments = 8;
+    std::vector<BaseProximity::SPtr> points;
+    if (const auto hermite = std::dynamic_pointer_cast<HermiteEdgeElement>(element)) {
+        for (int k = 0; k <= hermiteSegments; k++)
+            points.push_back(HermiteEdgeProximity::create(hermite, double(k) / hermiteSegments));
+    } else if (const auto edge = std::dynamic_pointer_cast<EdgeElement>(element)) {
+        points = {edge->getP0(), edge->getP1()};
+    } else if (const auto point = std::dynamic_pointer_cast<PointElement>(element)) {
+        points = {point->getP0()};
+    }
+    return points;
+}
+
+namespace {
+
+// All the points are strictly behind the triangle, whose vertices turn counterclockwise seen from the front
+bool isBehind(const std::vector<toolbox_vec>& points, const TriangleMotion& triangle) {
+    const toolbox_vec n = cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);
+    return std::all_of(points.begin(), points.end(), [&](const toolbox_vec& p) {
+        const toolbox_vec d = p - triangle[0];
+        return dot(d, n) < -1.0e-9 * d.norm() * n.norm();
+    });
+}
+
+}  // namespace
+
+double largestSafeStep(BaseGeometry* from, BaseGeometry* dest, core::VecDerivId displacement, double minDistance,
+                       double keptFraction) {
+    double safe = 1.0;
+    if (from == nullptr || dest == nullptr) return safe;
+    const auto surfaceMotion = makeSurfaceMotion(
+        dest, [displacement](const BaseProximity::SPtr& vertex) { return vertex->getVelocity(displacement); });
+    for (auto it = from->begin(); !it->end(); it++) {
+        std::vector<toolbox_vec> points, displacements;
+        double motion = surfaceMotion.largest;
+        for (const BaseProximity::SPtr& point : sweptPoints(it->element())) {
+            points.push_back(point->getPosition());
+            displacements.push_back(point->getVelocity(displacement));
+            motion = std::max(motion, surfaceMotion.largest + displacements.back().norm());
+        }
+        if (points.empty() || motion == 0.0) continue;
+        // a triangle that is not reached can still take more than the allowed part of the distance: with g the gap at
+        // the start, that is ending under minDistance + keptFraction * g, hence g <= motion / (1 - keptFraction)
+        const double margin = minDistance + keptFraction / std::max(1.0e-3, 1.0 - keptFraction) * motion;
+        for (const BaseElement::SPtr& e : sweptCandidates(points, displacements, dest, margin, surfaceMotion))
+            if (const auto triangle = std::dynamic_pointer_cast<TriangleElement>(e)) {
+                const TriangleMotion vertices = verticesOf(*triangle);
+                if (isBehind(points, vertices)) continue;
+                safe = std::min(safe, toolbox::ccd::safeStep(points, displacements, vertices,
+                                                             surfaceMotion.of(*triangle), minDistance, keptFraction));
+            }
+    }
+    return safe;
 }
 
 int register_TimeOfImpact_Triangle = Operation::register_func<TriangleElement>(&movingAgainstTriangle);

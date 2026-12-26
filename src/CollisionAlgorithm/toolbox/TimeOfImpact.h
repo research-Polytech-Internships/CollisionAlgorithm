@@ -278,4 +278,61 @@ inline TimeOfImpactResult polylineTriangle(const std::vector<Vec3>& points, cons
     return advance(dist, approachSpeedBound(displacements, dtri), minDistance, relativeTolerance, maxIterations);
 }
 
+/**
+ * Part of a motion, in [0, 1], that keeps a fraction of the distance between a polyline (a point, a segment, samples of
+ * a curve: see polylineTriangle) and a triangle, for a solver that must not follow its step into the contact.
+ *
+ * Over the returned part, the distance d of each segment stays above floor + keptFraction * (d(0) - floor), where floor
+ * is minDistance, or 0 for a segment that starts below it: that one is only kept from the triangle itself, so that a
+ * pair already too close does not block every motion. A segment that crosses the triangle at the start has no distance
+ * to keep and is ignored. The motion is not cut more than needed: it stops within a tenth of the way to the bound.
+ *
+ * Each advance uses the plane between the two closest points: along its normal every vertex moves at a constant speed,
+ * so the time until which the two convex sets stay separated by the bound is known.  It is never shorter than the
+ * additive advance of `advance`, and a motion along the surface, with a gap that stays the same, is accepted at once
+ * instead of one gap at a time.
+ */
+inline double safeStep(const std::vector<Vec3>& points, const std::vector<Vec3>& displacements,
+                       const std::array<Vec3, 3>& tri, const std::array<Vec3, 3>& dtri, double minDistance,
+                       double keptFraction, int maxIterations = 1000) {
+    if (points.size() != displacements.size() || points.empty()) return 1.0;
+    double safe = 1.0;
+    const size_t last = points.size() - 1;
+    for (size_t i = 0; i < std::max<size_t>(1, last); i++) {
+        const std::array<Vec3, 2> x = {points[i], points[std::min(i + 1, last)]};
+        const std::array<Vec3, 2> dx = {displacements[i], displacements[std::min(i + 1, last)]};
+        double t = 0.0, bound = 0.0, tolerance = 0.0;
+        for (int it = 0; it < maxIterations && t < safe; it++) {
+            const Vec3 p = x[0] + dx[0] * t, q = x[1] + dx[1] * t;
+            const Vec3 a = tri[0] + dtri[0] * t, b = tri[1] + dtri[1] * t, c = tri[2] + dtri[2] * t;
+            const SegmentClosest closest = segmentTriangleClosest(p, q, a, b, c);
+            const double d = closest.distance;
+            if (it == 0) {
+                if (!(d > 0.0)) {
+                    t = 1.0;
+                    break;
+                }
+                const double floor = d > minDistance ? minDistance : 0.0;
+                bound = floor + keptFraction * (d - floor);
+                tolerance = 0.1 * (d - bound);
+            }
+            if (it > 0 && d - bound <= tolerance) break;
+
+            const Vec3 on = p + (q - p) * closest.s;
+            const Vec3 n = (on - closestPointOnTriangle(on, a, b, c)) / d;
+            double separated = 1.0;  // while every vertex of the segment is above every vertex of the triangle by bound
+            for (int k = 0; k < 2; k++)
+                for (int j = 0; j < 3; j++) {
+                    const double rate = n * (dx[k] - dtri[j]);
+                    if (rate >= 0.0) continue;
+                    const double gap = n * ((k ? q : p) - (j == 0 ? a : (j == 1 ? b : c)));
+                    separated = std::min(separated, std::max(0.0, gap - bound) / -rate);
+                }
+            t += separated;
+        }
+        safe = std::min(safe, t);
+    }
+    return safe;
+}
+
 }  // namespace sofa::collisionalgorithm::toolbox::ccd
