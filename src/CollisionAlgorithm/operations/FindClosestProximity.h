@@ -128,10 +128,9 @@ private:
      * Closest proximity found by visiting the grid cells in shells of increasing Chebyshev distance d around the cell
      * of the query. Every element not seen in the shells 0..d-1 lies in cells at least d cells away, hence at least
      * (d-1) * cell size away from the query, and sqrt(((d-1) * cell size)^2 + e^2) when the query is outside the grid,
-     * e being its distance to the grid box. The search stops as soon as that bound exceeds the distance of the best
-     * accepted proximity or, while none was accepted, of the nearest candidate (accepted or not): a filter that rejects
-     * the nearest candidate therefore does not trigger a search of the whole grid. The previous implementation stopped
-     * at the first non-empty shell and could return a farther element than one in the next cell.
+     * e being its distance to the grid box. The search stops as soon as that bound exceeds `maxDistance` or the
+     * distance of the best accepted proximity. A proximity refused by the filter does not stop the search: give a
+     * `maxDistance` to avoid a visit of the whole grid when everything near the query is refused.
      */
     BaseProximity::SPtr doFindClosestInGrid(const BaseProximity::SPtr& prox, BaseAABBBroadPhase* grid, double minCell,
                                             Operations::Project::FUNC projectOp, BaseAlgorithm::FilterFUNC filter,
@@ -159,24 +158,22 @@ private:
         std::unordered_set<const BaseElement*> seen;
         BaseProximity::SPtr res = nullptr;
         double bestDistance = std::numeric_limits<double>::max();
-        double nearestCandidate = std::numeric_limits<double>::max();
 
-        // Distance beyond which nothing can be accepted or improve the result: the caller's maximum distance, the best
-        // accepted distance or, while nothing was accepted and no maximum is known, the nearest candidate.
-        auto bound = [&]() { return std::min(maxDistance, (res != nullptr) ? bestDistance : nearestCandidate); };
+        // distance beyond which nothing can be accepted or improve the result
+        auto bound = [&]() { return std::min(maxDistance, bestDistance); };
 
         for (int d = 0; d <= maxShell; d++) {
             const double reach = (d - 1) * minCell;  // lower bound of the distance to any element not seen yet, ...
             if (reach > 0.0 && reach * reach + outside2 >= bound() * bound())
                 break;  // ... larger when the query is outside the grid
 
-            for (int i = -d; i <= d; i++) {
-                for (int j = -d; j <= d; j++) {
-                    for (int k = -d; k <= d; k++) {
-                        if (d > 0 && std::abs(i) != d && std::abs(j) != d && std::abs(k) != d) continue;
-
+            for (int i = std::max(-d, -cbox[0]); i <= std::min(d, nbox[0] - 1 - cbox[0]); i++) {
+                for (int j = std::max(-d, -cbox[1]); j <= std::min(d, nbox[1] - 1 - cbox[1]); j++) {
+                    // the shell only: both ends in k when neither i nor j is on it
+                    const int step = (d == 0 || std::abs(i) == d || std::abs(j) == d) ? 1 : 2 * d;
+                    for (int k = -d; k <= d; k += step) {
                         const int bi = cbox[0] + i, bj = cbox[1] + j, bk = cbox[2] + k;
-                        if (bi < 0 || bi >= nbox[0] || bj < 0 || bj >= nbox[1] || bk < 0 || bk >= nbox[2]) continue;
+                        if (bk < 0 || bk >= nbox[2]) continue;
 
                         // skip the cells that cannot hold anything closer than the bound
                         double cell2 = 0.0;
@@ -194,7 +191,6 @@ private:
                             const Operations::Project::Result result = projectOp(P, edest);
                             if (result.prox == nullptr) continue;
 
-                            nearestCandidate = std::min(nearestCandidate, result.distance);
                             if (result.distance >= bestDistance || result.distance > maxDistance) continue;
 
                             auto normalizedProx = result.prox->copy();

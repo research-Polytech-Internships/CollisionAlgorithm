@@ -123,6 +123,8 @@ public:
 
     /// Smallest of `distance` and of the `distance` of the DistanceFilters of this algorithm.
     double getMaxDistance() const;
+    /// Whether every filter accepts the pair, except the limits on its distance (DistanceFilter).
+    bool acceptAtAnyDistance(const BaseProximity::SPtr& from, const BaseProximity::SPtr& dest) const;
 
 protected:
     void detect();

@@ -66,6 +66,7 @@ struct ClosestSearch {
     Operations::Project::FUNC projectOnDest;
     BaseGeometry* dest;
     BaseAlgorithm::FilterFUNC filter;
+    BaseAlgorithm::FilterFUNC anyDistance;  // the filter without its limits on the distance
     double maxDistance;
 
     /// Sets `closest` to the closest proximity to `sample` accepted by `accept` (searched up to `reach`) and returns
@@ -82,62 +83,70 @@ struct ClosestSearch {
 /*!
  * One pair for the element, at its closest approach to the surface: the distance to the surface along the element is
  * evaluated at both ends and in the middle, then refined by a golden-section search in the best bracket.
+ * That distance ignores the limits on the distance: a sample that is too far to give a pair still tells on which side
+ * the surface is closer. The pair is the closest one, among the samples, that every filter accepts.
  */
 void addClosestApproach(const BaseElement::SPtr& element, bool hermite, int iterations, const ClosestSearch& search,
                         ClosestProximityAlgorithm::AlgorithmOutput& output) {
-    struct Evaluation {
-        double t, d;
-        BaseProximity::SPtr sample, closest;
-    };
-    auto evaluate = [&](double t, double reach, const BaseAlgorithm::FilterFUNC& accept) {
-        Evaluation e{t, 0.0, proximityAlong(element, t, hermite), nullptr};
-        e.d = search(e.sample, reach, e.closest, accept);
-        return e;
-    };
-    auto filtered = [&](double t) { return evaluate(t, search.maxDistance, search.filter); };
-
     // The element lies in its bounding box: the farthest corner of the box from the midpoint bounds its distance from
     // the midpoint (for a straight edge this is the half-length, for a Hermite curve it accounts for the bulge of the
     // curve outside the chord).
-    const type::Vec3 midPosition = proximityAlong(element, 0.5, hermite)->getPosition();
-    const double reach = search.maxDistance + farthestCorner(element->getBoundingBox(), midPosition);
+    const BaseProximity::SPtr middle = proximityAlong(element, 0.5, hermite);
+    const double extent = farthestCorner(element->getBoundingBox(), middle->getPosition());
+    const double reach = search.maxDistance + extent;
 
     // The prefilter must be purely geometric: a filter may reject the midpoint simply because the surface is farther
     // from it than the accepted distance, while the element can still touch it near an end or in between.
-    if (evaluate(0.5, reach, BaseAlgorithm::getDefaultFilterFunc()).closest == nullptr) return;
+    BaseProximity::SPtr closest;
+    search(middle, reach, closest, BaseAlgorithm::getDefaultFilterFunc());
+    if (closest == nullptr) return;
 
-    Evaluation best = evaluate(0.5, reach, search.filter);
-    const Evaluation left = filtered(0.0), right = filtered(1.0);
-    for (const Evaluation* e : {&left, &right})
-        if (e->d < best.d) best = *e;
+    double pairDistance = search.maxDistance;
+    BaseProximity::SPtr pairSample, pairClosest;
+    struct Evaluation {
+        double t, d;
+    };
+    auto evaluate = [&](double t) {
+        const BaseProximity::SPtr sample = proximityAlong(element, t, hermite);
+        // the surface is within `reach` of the midpoint, hence within `reach + extent` of any sample
+        const Evaluation e{t, search(sample, reach + extent, closest, search.anyDistance)};
+        if (e.d >= pairDistance) return e;
+        double d = e.d;
+        if (!search.filter(sample, closest)) d = search(sample, pairDistance, closest, search.filter);
+        if (d < pairDistance) {
+            pairDistance = d;
+            pairSample = sample;
+            pairClosest = closest;
+        }
+        return e;
+    };
+
+    Evaluation best = evaluate(0.5);
+    const Evaluation left = evaluate(0.0), right = evaluate(1.0);
+    for (const Evaluation& e : {left, right})
+        if (e.d < best.d) best = e;
 
     // bracket [lo, hi] around the best of the three evaluations
     double lo = (best.t == 1.0) ? 0.5 : 0.0;
     double hi = (best.t == 0.0) ? 0.5 : 1.0;
     double x1 = hi - kInverseGoldenRatio * (hi - lo), x2 = lo + kInverseGoldenRatio * (hi - lo);
-    Evaluation e1 = filtered(x1), e2 = filtered(x2);
+    Evaluation e1 = evaluate(x1), e2 = evaluate(x2);
     for (int i = 0; i < iterations; i++) {
-        if (e1.d < best.d) best = e1;
-        if (e2.d < best.d) best = e2;
         if (e1.d <= e2.d) {
             hi = x2;
             x2 = x1;
             e2 = e1;
             x1 = hi - kInverseGoldenRatio * (hi - lo);
-            e1 = filtered(x1);
+            e1 = evaluate(x1);
         } else {
             lo = x1;
             x1 = x2;
             e1 = e2;
             x2 = lo + kInverseGoldenRatio * (hi - lo);
-            e2 = filtered(x2);
+            e2 = evaluate(x2);
         }
     }
-    if (e1.d < best.d) best = e1;
-    if (e2.d < best.d) best = e2;
-
-    if (best.closest == nullptr || best.d >= search.maxDistance || !search.filter(best.sample, best.closest)) return;
-    output.add(best.sample, best.closest);
+    if (pairClosest != nullptr) output.add(pairSample, pairClosest);
 }
 
 }  // namespace
@@ -230,6 +239,13 @@ double ClosestProximityAlgorithm::getMaxDistance() const {
     return maxDistance;
 }
 
+bool ClosestProximityAlgorithm::acceptAtAnyDistance(const BaseProximity::SPtr& from,
+                                                    const BaseProximity::SPtr& dest) const {
+    for (const auto& filter : m_filters)
+        if (dynamic_cast<const DistanceFilter*>(filter.get()) == nullptr && !filter->accept(from, dest)) return false;
+    return true;
+}
+
 void ClosestProximityAlgorithm::doDetection() {
     detectSweptImpacts();
     detect();
@@ -268,7 +284,12 @@ void ClosestProximityAlgorithm::detect() {
 
     const auto createCenterProximity = Operations::CreateCenterProximity::Operation::get(itFrom->getTypeInfo());
     const ClosestSearch search{Operations::FindClosestProximity::Operation::get(l_dest),
-                               Operations::Project::Operation::get(l_dest), l_dest.get(), getFilterFunc(),
+                               Operations::Project::Operation::get(l_dest),
+                               l_dest.get(),
+                               getFilterFunc(),
+                               [this](const BaseProximity::SPtr& from, const BaseProximity::SPtr& dest) {
+                                   return acceptAtAnyDistance(from, dest);
+                               },
                                getMaxDistance()};
     const int samples = std::max(1, d_samples.getValue());
     // elements with a parameter along them: straight edges and Hermite curves
@@ -485,9 +506,7 @@ bool ClosestProximityAlgorithm::addImpactPair(const BaseElement::SPtr& element, 
     if (sample == nullptr || closest == nullptr) return true;
     closest->normalize();
 
-    for (const auto& filter : m_filters)
-        if (dynamic_cast<const DistanceFilter*>(filter.get()) == nullptr && !filter->accept(sample, closest))
-            return true;
+    if (!acceptAtAnyDistance(sample, closest)) return true;
     const type::Vec3 from = sample->getPosition(), dest = closest->getPosition();
     for (const auto& pair : output)
         if (isSamePair(from, dest, pair.first->getPosition(), pair.second->getPosition())) return true;

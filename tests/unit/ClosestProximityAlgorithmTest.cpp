@@ -509,3 +509,58 @@ TEST_F(CcdContactsLoopTest, IgnoredWithAMessageWithoutAFreeMotionLoop) {
     sofa::simulation::node::animate(root.get(), 0.01);
     EXPECT_EQ(algorithm->d_numCcdContacts.getValue(), 0);
 }
+
+// A long edge crosses the plane of the triangle 0.1 away from its side, far from its ends and from its middle: every
+// point of the edge examined first is much farther from the surface than the accepted distance.
+TEST_F(ClosestProximityAlgorithmTest, ProjectiveFindsTheContactOfALongEdge) {
+    const std::vector<std::pair<std::string, std::string>> edges = {{"-0.1 -6 -7", "-0.1 34 33"},
+                                                                    {"-0.1 34 33", "-0.1 -6 -7"}};
+    for (const char* broadPhase :
+         {"", "<AABBBroadPhase nbox='4 4 4' geometry='@geometry'/>", "<BVHBroadPhase geometry='@geometry'/>"})
+        for (bool filter : {false, true})
+            for (const auto& [a, b] : edges) {
+                std::string scene = makeScene(a, b, filter ? "" : "distance='0.3'");
+                scene.insert(scene.find("</Node><ClosestProximityAlgorithm"), broadPhase);
+                if (filter) scene.insert(scene.rfind("</Node>"), "<DistanceFilter algo='@algorithm' distance='0.3'/>");
+                root = SceneLoaderXML::loadFromMemory("testscene", scene.c_str());
+                ASSERT_NE(root, nullptr);
+                root->init(sofa::core::execparams::defaultInstance());
+                auto* algorithm = dynamic_cast<ClosestProximityAlgorithm*>(root->getObject("algorithm"));
+                ASSERT_NE(algorithm, nullptr);
+                algorithm->doDetection();
+                const auto& output = algorithm->d_output.getValue();
+                const std::string setting =
+                    std::string(broadPhase) + (filter ? " with a filter, from " : ", from ") + a;
+                EXPECT_EQ(output.size(), 1u) << setting;
+                if (output.size() == 1)
+                    EXPECT_LT((output[0].first->getPosition() - output[0].second->getPosition()).norm(), 0.3)
+                        << setting;
+                sofa::simulation::node::unload(root);
+                root.reset();
+            }
+}
+
+// The triangle closest to the edge has no radius and its gap is refused; the other one is farther but thick.
+TEST_F(ClosestProximityAlgorithmTest, ProjectiveKeepsAPairWhoseGapIsAccepted) {
+    std::string scene = makeScene("0 0 0", "4 0 0", "");
+    const std::string positions = "0 1 -5  4 1 -5  2 1 5  0 -2 -5  4 -2 -5  2 -2 5";
+    const std::string surface =
+        "<Node name='surface'><TriangleSetTopologyContainer name='topology' triangles='0 1 2  3 4 5' position='" +
+        positions + "'/><MechanicalObject name='state' template='Vec3d' position='" + positions +
+        "'/>"
+        "<TriangleGeometry name='geometry' mstate='@state' topology='@topology'/>"
+        "<RadiusProfile name='radius' geometry='@geometry' radii='0 0 0 1.9 1.9 1.9'/>";
+    const auto begin = scene.find("<Node name='surface'>");
+    scene.replace(begin, scene.find("</Node><ClosestProximityAlgorithm") - begin, surface);
+    scene.insert(scene.rfind("</Node>"),
+                 "<DistanceFilter algo='@algorithm' distance='0.5' radius2='@surface/radius'/>");
+    root = SceneLoaderXML::loadFromMemory("testscene", scene.c_str());
+    ASSERT_NE(root, nullptr);
+    root->init(sofa::core::execparams::defaultInstance());
+    auto* algorithm = dynamic_cast<ClosestProximityAlgorithm*>(root->getObject("algorithm"));
+    ASSERT_NE(algorithm, nullptr);
+    algorithm->doDetection();
+    const auto& output = algorithm->d_output.getValue();
+    ASSERT_EQ(output.size(), 1u);
+    EXPECT_NEAR(output[0].second->getPosition()[1], -2, 1e-12);
+}
