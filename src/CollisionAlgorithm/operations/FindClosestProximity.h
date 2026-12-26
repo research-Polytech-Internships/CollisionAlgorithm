@@ -3,6 +3,7 @@
 #include <CollisionAlgorithm/BaseAABBBroadPhase.h>
 #include <CollisionAlgorithm/BaseOperation.h>
 #include <CollisionAlgorithm/BaseProximity.h>
+#include <CollisionAlgorithm/broadphase/BVHBroadPhase.h>
 #include <CollisionAlgorithm/config.h>
 #include <CollisionAlgorithm/operations/Project.h>
 
@@ -78,6 +79,9 @@ public:
                                     double maxDistance) const override {
         BaseGeometry::BroadPhase* broadphase = geometry->getBroadPhase();
 
+        if (const auto* tree = dynamic_cast<const BVHBroadPhase*>(broadphase))
+            return doFindClosestInTree(prox, *tree, projectOp, filter, maxDistance);
+
         // Regular grid: exact search, expanding the cells around the query until no farther cell can hold a closer
         // element
         if (auto* grid = dynamic_cast<BaseAABBBroadPhase*>(broadphase)) {
@@ -96,6 +100,30 @@ public:
     }
 
 private:
+    /// Closest accepted proximity, at most at `maxDistance`: a refused one does not stop the search.
+    BaseProximity::SPtr doFindClosestInTree(const BaseProximity::SPtr& prox, const BVHBroadPhase& tree,
+                                            Operations::Project::FUNC projectOp, BaseAlgorithm::FilterFUNC filter,
+                                            double maxDistance) const {
+        const type::Vec3 P = prox->getPosition();
+        BaseProximity::SPtr res = nullptr;
+        double bestDistance = std::numeric_limits<double>::max();
+        tree.visitClosest(
+            P, [&]() { return std::min(maxDistance, bestDistance); },
+            [&](const BaseElement::SPtr& edest) {
+                const Operations::Project::Result result = projectOp(P, edest);
+                if (result.prox == nullptr || !(result.distance < bestDistance) || result.distance > maxDistance)
+                    return;  // also when the distance is not a number
+
+                auto normalizedProx = result.prox->copy();
+                normalizedProx->normalize();
+                if (!filter(prox, normalizedProx)) return;
+
+                res = result.prox;
+                bestDistance = result.distance;
+            });
+        return res;
+    }
+
     /*!
      * Closest proximity found by visiting the grid cells in shells of increasing Chebyshev distance d around the cell
      * of the query. Every element not seen in the shells 0..d-1 lies in cells at least d cells away, hence at least

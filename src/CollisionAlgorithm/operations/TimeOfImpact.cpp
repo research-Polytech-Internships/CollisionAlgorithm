@@ -1,3 +1,4 @@
+#include <CollisionAlgorithm/broadphase/BVHBroadPhase.h>
 #include <CollisionAlgorithm/elements/HermiteEdgeElement.h>
 #include <CollisionAlgorithm/operations/TimeOfImpact.h>
 #include <CollisionAlgorithm/proximity/HermiteEdgeProximity.h>
@@ -98,8 +99,12 @@ std::set<BaseElement::SPtr> sweptCandidates(const std::vector<type::Vec3>& point
         for (auto it = surface->begin(); !it->end(); it++) keepIfReachable(it->element());
         return candidates;
     }
-    const type::Vec3i nbox = broadPhase->getNbox();
     const type::Vec3 reach(surfaceMotion.largest, surfaceMotion.largest, surfaceMotion.largest);
+    if (const auto* tree = dynamic_cast<const BVHBroadPhase*>(broadPhase)) {
+        tree->visitBox(lo - reach, hi + reach, keepIfReachable);
+        return candidates;
+    }
+    const type::Vec3i nbox = broadPhase->getNbox();
     type::Vec3i first = broadPhase->getBoxCoord(lo - reach), last = broadPhase->getBoxCoord(hi + reach);
     for (int a = 0; a < 3; a++) {  // the indices of a point outside the grid are not bounded
         first[a] = std::max(0, std::min(nbox[a] - 1, first[a]));
