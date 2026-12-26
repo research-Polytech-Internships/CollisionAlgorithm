@@ -68,7 +68,7 @@ private:
     std::vector<BaseProximity::SPtr> m_vertices;
     std::vector<unsigned> m_vertexIds, m_firstVertex;
     std::vector<Node> m_nodes;
-    mutable std::set<BaseElement::SPtr> m_cell;  // filled by the first call to getElementSet
+    std::set<BaseElement::SPtr> m_cell;  // every element, for getElementSet
 };
 
 }  // namespace sofa::collisionalgorithm

@@ -206,6 +206,16 @@ TEST_F(BVHBroadPhaseTest, FindsTheClosestPointThatTheFilterAccepts) {
     }
 }
 
+TEST_F(BVHBroadPhaseTest, FindsAnElementThatIsExactlyAtTheMaximumDistance) {
+    load(soup("Point", 300, kTree));
+    Random u(16);
+    for (int q = 0; q < 500; q++) {
+        const Vec3 p = u.vec(-2, 12);
+        const double d = findAmongAll(p);
+        EXPECT_EQ(find(p, acceptAll, d), d);
+    }
+}
+
 TEST_F(BVHBroadPhaseTest, ABoxGivesEachElementThatTouchesItOnce) {
     for (const std::string& shape : kShapes) {
         load(soup(shape, 300, kTree));

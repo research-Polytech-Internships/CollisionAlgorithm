@@ -134,8 +134,8 @@ equally spaced points per edge instead).  `distance` is the farthest accepted pa
 
 Choose the broad phase of the surface from its motion:
 - **it moves or deforms**: `BVHBroadPhase`, a tree of boxes that is only updated at each step;
-- **it is fixed**: either one, with `isStatic=True`. For `AABBBroadPhase`, a fine grid (`nbox` of 80 to 160 cells per side for
-  20 000 to 80 000 triangles) is 3 to 4 times faster than 20 cells per side.
+- **it is fixed**: either one, with `isStatic=True`. The cells of an `AABBBroadPhase` must be small then: with 20 000 to 80 000
+  triangles, `nbox` of 80 per side is about twice as fast as 20, and 160 three times.
 
 ## What the plugin contains
 
@@ -145,7 +145,7 @@ components are **off by default**.
 | Component | Purpose |
 |---|---|
 | `ClosestProximityAlgorithm` | closest pairs of a rod (points, edges or Hermite curves) against a surface or a curve; options `matchPairs` (stable pair identity), `mergeDuplicates`, `ccd` (report swept impacts), `ccdContacts` (add contacts found by a swept test), `projectiveIterations` |
-| `BVHBroadPhase` | tree of bounding boxes that follows a surface that moves: same results as without a broad phase, filters included |
+| `BVHBroadPhase` | tree of bounding boxes that follows a surface that moves; the closest point and the swept tests are the same as without a broad phase, filters included |
 | `HermiteEdgeGeometry` and `HermiteEdgeProximity` (on `Rigid3d` frames) | cubic curve between two frames, exact Jacobian |
 | `toolbox/ProximityKey.h` | identity of a pair from one step to the next (`PairMatcher`) |
 | `toolbox/DistanceDerivatives.h` | distance, gradient and Hessian (frozen or with the projection term) of a pair |
@@ -153,7 +153,7 @@ components are **off by default**.
 | `SweptSphereAlgorithm`, `RadiusProfile`, `SweptSurfaceProximity`, `toolbox/SweptSphere.h` | volumes swept by a sphere of linear radius: rod against point, triangles, curve; rod in a bore (`contained`) |
 | `AxialFilter` (`keep` = notBeyond, inside, behind) | filter on the axial part of the offset of a pair on a Hermite curve: drops the nodes that left the tip of a tube, keeps the guide behind its base |
 
-Known limits: the swept tests move the vertices on straight lines; `findFirstImpact` assumes a fixed surface; the swept-sphere algorithm has no broad phase; `AxialFilter` `behind` is valid for a curve of one edge only.
+Known limits: with a broad phase of any kind, `projective` can lose the contact of an edge much longer than `distance`; a grid (`AABBBroadPhase`, `FullAABBBroadPhase`) can lose a contact when a filter refuses the closest element; the swept tests move the vertices on straight lines; `findFirstImpact` assumes a fixed surface; the swept-sphere algorithm has no broad phase; `AxialFilter` `behind` is valid for a curve of one edge only.
 Unit tests are in `tests/unit` (17 executables); the swept-sphere volumes are tested in `HermiteEdgeTest`, the filter in `AxialFilterTest`.
 
 ## Acknowledgments

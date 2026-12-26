@@ -48,9 +48,9 @@ bool touches(const Box& box, const type::Vec3& min, const type::Vec3& max) {
 void BVHBroadPhase::initBroadPhase() {
     m_elements.clear();
     m_nodes.clear();
-    m_cell.clear();
     if (l_geometry == nullptr) return;
     for (auto it = l_geometry->begin(); !it->end(); it++) m_elements.push_back(it->element());
+    m_cell = std::set<BaseElement::SPtr>(m_elements.begin(), m_elements.end());
     listVertices();
     updateBoxes();
     if (m_elements.empty()) return;
@@ -167,8 +167,7 @@ void BVHBroadPhase::visitClosest(const type::Vec3& P, const std::function<double
                                  const Visitor& visit) const {
     // an empty box is at an infinite distance: never within the bound
     const auto within = [&](double d2) {
-        const double b = bound();
-        return d2 <= std::min(b * b, std::numeric_limits<double>::max());
+        return std::sqrt(d2) <= std::min(bound(), std::numeric_limits<double>::max());
     };
     std::vector<std::pair<unsigned, double>> next;
     if (!m_nodes.empty()) next.emplace_back(0, squaredDistance(m_nodes[0].box, P));
@@ -201,14 +200,13 @@ type::Vec3i BVHBroadPhase::getBoxCoord(const type::Vec3& /*P*/) const {
 const std::set<BaseElement::SPtr>& BVHBroadPhase::getElementSet(unsigned i, unsigned j, unsigned k) const {
     static const std::set<BaseElement::SPtr> empty;
     if (i != 0 || j != 0 || k != 0) return empty;
-    if (m_cell.empty()) m_cell.insert(m_elements.begin(), m_elements.end());
     return m_cell;
 }
 
 void registerBVHBroadPhase(sofa::core::ObjectFactory* factory) {
     factory->registerObjects(sofa::core::ObjectRegistrationData(
                                  "Tree of bounding boxes built once and updated at each step: the broad phase to use "
-                                 "for a surface that moves. For a fixed surface, a grid (AABBBroadPhase) is as fast.")
+                                 "for a surface that moves.")
                                  .add<BVHBroadPhase>());
 }
 
