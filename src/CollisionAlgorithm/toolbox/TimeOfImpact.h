@@ -35,14 +35,27 @@ inline Vec3 closestPointOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, 
     const double d3 = ab * bp, d4 = ac * bp;
     if (d3 >= 0 && d4 <= d3) return b;
     const double vc = d1 * d4 - d3 * d2;
-    if (vc <= 0 && d1 >= 0 && d3 <= 0) return a + ab * (d1 / (d1 - d3));
+    if (vc <= 0 && d1 >= 0 && d3 <= 0 && d1 > d3) return a + ab * (d1 / (d1 - d3));
     const Vec3 cp = p - c;
     const double d5 = ab * cp, d6 = ac * cp;
     if (d6 >= 0 && d5 <= d6) return c;
     const double vb = d5 * d2 - d1 * d6;
-    if (vb <= 0 && d2 >= 0 && d6 <= 0) return a + ac * (d2 / (d2 - d6));
+    if (vb <= 0 && d2 >= 0 && d6 <= 0 && d2 > d6) return a + ac * (d2 / (d2 - d6));
     const double va = d3 * d6 - d5 * d4;
-    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0 && (d4 - d3) + (d5 - d6) > 0)
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    // two sides less than 1e-6 rad apart: the areas are only round-off, the closest point of the sides is taken
+    if (!(cross(ab, ac).norm2() > 1.0e-12 * (ab * ab) * (ac * ac))) {
+        Vec3 best = a;
+        const std::array<std::array<Vec3, 2>, 3> sides = {std::array<Vec3, 2>{a, b}, {a, c}, {b, c}};
+        for (const auto& side : sides) {
+            const Vec3 e = side[1] - side[0];
+            const double e2 = e * e;
+            const Vec3 q = e2 > 0 ? side[0] + e * std::clamp((e * (p - side[0])) / e2, 0.0, 1.0) : side[0];
+            if ((p - q).norm() < (p - best).norm()) best = q;
+        }
+        return best;
+    }
     const double denom = 1.0 / (va + vb + vc);
     return a + ab * (vb * denom) + ac * (vc * denom);
 }
@@ -333,6 +346,33 @@ inline double safeStep(const std::vector<Vec3>& points, const std::vector<Vec3>&
         safe = std::min(safe, t);
     }
     return safe;
+}
+
+/**
+ * True if a polyline starts strictly behind a triangle, whose vertices turn counterclockwise seen from the front, and
+ * none of its points can come to the front of its plane and go back behind during the motion (false: it may).
+ *
+ * The height of a point p over the plane, (p - a) . n with n not normalized, is a polynomial of degree 3 of the time,
+ * and stays between its Bernstein coefficients c0..c3.  If they are all negative, p stays behind.  If they never
+ * decrease, neither does the height.  Both hold for the points between two vertices when they hold for the vertices.
+ */
+inline bool onlyComesOut(const std::vector<Vec3>& points, const std::vector<Vec3>& displacements,
+                         const std::array<Vec3, 3>& tri, const std::array<Vec3, 3>& dtri) {
+    const Vec3 e1 = tri[1] - tri[0], e2 = tri[2] - tri[0];
+    const Vec3 f1 = e1 + dtri[1] - dtri[0], f2 = e2 + dtri[2] - dtri[0];
+    const Vec3 n0 = cross(e1, e2), n1 = (cross(e1, f2) + cross(f1, e2)) * 0.5, n2 = cross(f1, f2);
+    bool behind = true, increasing = true;
+    for (size_t i = 0; i < points.size(); i++) {
+        const Vec3 d0 = points[i] - tri[0], d1 = d0 + displacements[i] - dtri[0];
+        if (!(d0 * n0 < -1.0e-9 * d0.norm() * n0.norm())) return false;
+        const std::array<double, 4> c = {d0 * n0, (2.0 * (d0 * n1) + d1 * n0) / 3.0, (d0 * n2 + 2.0 * (d1 * n1)) / 3.0,
+                                         d1 * n2};
+        for (int k = 1; k < 4; k++) {
+            behind = behind && c[k] <= 0.0;
+            increasing = increasing && c[k] >= c[k - 1];
+        }
+    }
+    return behind || increasing;
 }
 
 }  // namespace sofa::collisionalgorithm::toolbox::ccd

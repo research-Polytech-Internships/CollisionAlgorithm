@@ -237,19 +237,6 @@ std::vector<BaseProximity::SPtr> sweptPoints(const BaseElement::SPtr& element) {
     return points;
 }
 
-namespace {
-
-// All the points are strictly behind the triangle, whose vertices turn counterclockwise seen from the front
-bool isBehind(const std::vector<toolbox_vec>& points, const TriangleMotion& triangle) {
-    const toolbox_vec n = cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);
-    return std::all_of(points.begin(), points.end(), [&](const toolbox_vec& p) {
-        const toolbox_vec d = p - triangle[0];
-        return dot(d, n) < -1.0e-9 * d.norm() * n.norm();
-    });
-}
-
-}  // namespace
-
 double largestSafeStep(BaseGeometry* from, BaseGeometry* dest, core::VecDerivId displacement, double minDistance,
                        double keptFraction) {
     double safe = 1.0;
@@ -271,9 +258,10 @@ double largestSafeStep(BaseGeometry* from, BaseGeometry* dest, core::VecDerivId 
         for (const BaseElement::SPtr& e : sweptCandidates(points, displacements, dest, margin, surfaceMotion))
             if (const auto triangle = std::dynamic_pointer_cast<TriangleElement>(e)) {
                 const TriangleMotion vertices = verticesOf(*triangle);
-                if (isBehind(points, vertices)) continue;
-                safe = std::min(safe, toolbox::ccd::safeStep(points, displacements, vertices,
-                                                             surfaceMotion.of(*triangle), minDistance, keptFraction));
+                const TriangleMotion moves = surfaceMotion.of(*triangle);
+                if (toolbox::ccd::onlyComesOut(points, displacements, vertices, moves)) continue;
+                safe = std::min(
+                    safe, toolbox::ccd::safeStep(points, displacements, vertices, moves, minDistance, keptFraction));
             }
     }
     return safe;

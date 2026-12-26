@@ -64,6 +64,24 @@ TEST(SafeStepTest, AnElementUnderTheMinimumDistanceIsKeptFromTheSurfaceItself) {
         1.0);
 }
 
+TEST(SafeStepTest, ADegenerateTriangleIsASegmentOrAPoint) {
+    std::mt19937 gen(9);
+    const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
+    const auto v = [&] { return Vec3(u(-1, 1), u(-1, 1), u(-1, 1)); };
+    for (int n = 0; n < 3000; n++) {
+        const Vec3 a = v(), b = v(), p = v() * 3.0;
+        const double along = u(0, 1);
+        const double expected = ccd::segmentSegmentDistance(p, p, a, b);
+        const std::array<Tri, 4> flat = {Tri{a, a, b}, Tri{a, b, b}, Tri{a, b, a}, Tri{a, b, a + (b - a) * along}};
+        for (const Tri& t : flat)
+            ASSERT_NEAR(ccd::pointTriangleDistance(p, t[0], t[1], t[2]), expected, 1e-7) << "configuration " << n;
+        ASSERT_NEAR(ccd::pointTriangleDistance(p, a, a, a), (p - a).norm(), 1e-12);
+        // the motion to the middle of the segment is limited
+        const Vec3 d = ((a + b) * 0.5 - p) * 2.0;
+        for (const Tri& t : flat) ASSERT_LT(ccd::safeStep({p}, {d}, t, STILL, 0.0, 0.1), 0.5) << "configuration " << n;
+    }
+}
+
 TEST(SafeStepTest, TheKeptDistanceHoldsAllAlongRandomMotions) {
     std::mt19937 gen(5);
     const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
@@ -109,6 +127,51 @@ TEST(SafeStepTest, TheKeptDistanceHoldsAllAlongRandomMotions) {
     EXPECT_EQ(timid, 0);  // a step is only cut when the distance does become small
     EXPECT_GT(limited, 1000);
     EXPECT_LT(limited, 5000);
+}
+
+TEST(SafeStepTest, WhatOnlyComesOutDoesNotGoBackBehind) {
+    std::mt19937 gen(3);
+    const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
+    const auto v = [&](double a) { return Vec3(u(-a, a), u(-a, a), u(-a, a)); };
+    int out = 0, stays = 0, wrong = 0, refused = 0, still = 0;
+    for (int n = 0; n < 40000; n++) {
+        const double turn = n % 4 ? 1.0 : 0.0;  // one time out of four, the triangle does not turn
+        const Tri tri = {v(1), v(1), v(1)}, dtri = {v(turn), v(turn), v(turn)};
+        const std::vector<Vec3> points = {v(2), v(2)}, moves = {v(3), v(3)};
+        // (height of the point s of the segment at the time t, not normalized)
+        const auto height = [&](double s, double t) {
+            const Vec3 a = tri[0] + dtri[0] * t, b = tri[1] + dtri[1] * t, c = tri[2] + dtri[2] * t;
+            const Vec3 p = (points[0] + moves[0] * t) * (1.0 - s) + (points[1] + moves[1] * t) * s;
+            return dot(p - a, cross(b - a, c - a));
+        };
+        const bool behind = height(0, 0) < 0.0 && height(1, 0) < 0.0;
+        const bool accepted = ccd::onlyComesOut(points, moves, tri, dtri);
+        if (accepted && !behind) wrong++;
+        if (!behind) continue;
+        bool front = false, back = false;
+        for (int i = 0; i <= 4; i++) {
+            bool above = false;
+            for (int k = 0; k <= 60; k++) {
+                const double h = height(i / 4.0, k / 60.0);
+                back |= above && h < -1e-12;
+                above |= h > 1e-12;
+            }
+            front |= above;
+        }
+        if (accepted) {
+            wrong += back;
+            (front ? out : stays)++;
+        } else if (turn == 0.0 && (height(0, 1) > height(0, 0)) == (height(1, 1) > height(1, 0))) {
+            still++;  // both ends go the same way, straight: nothing to refuse
+        } else {
+            refused++;
+        }
+    }
+    EXPECT_EQ(wrong, 0);
+    EXPECT_EQ(still, 0);
+    EXPECT_GT(out, 500);
+    EXPECT_GT(stays, 500);
+    EXPECT_GT(refused, 500);
 }
 
 // ---- on geometries ----
@@ -238,8 +301,8 @@ TEST_F(LargestSafeStepTest, ACurveGivenByFramesMovesWithTheirRotations) {
     EXPECT_NEAR(step(), (2.0 - 0.65) / 100.0, 1e-9);
     displace<Rigid>("from", {Rigid::Deriv(Vec3(), Vec3(0, 10, 0)), Rigid::Deriv(Vec3(), Vec3(0, -10, 0))});
     const double turned = step();
-    EXPECT_GT(turned, 0.0);
-    EXPECT_LT(turned, 1.0);
+    // the middle of a cubic Hermite curve goes down by L / 8 * (10 + 10) = 15 at the full step
+    EXPECT_NEAR(turned, (2.0 - 0.65) / 15.0, 1e-9);
 }
 
 TEST_F(LargestSafeStepTest, OnlyTheFrontOfATriangleStopsAnElement) {
@@ -257,6 +320,70 @@ TEST_F(LargestSafeStepTest, OnlyTheFrontOfATriangleStopsAnElement) {
     displace<Vec3Types>("dest", {Vec3()});
     displace<Vec3Types>("from", {Vec3(10, 0, 0)});
     EXPECT_NEAR(step(), (4.0 - 0.85) / 10.0, 1e-12);
+}
+
+TEST_F(LargestSafeStepTest, ATriangleThatComesFromAnotherCellIsFound) {
+    // the wall slides by 80 while it goes up by 10: the triangle that decides starts in another cell, more than
+    // 2 away. It stops the point earlier than those that start under it: its gap at the start, hence the tolerance, is
+    // larger
+    const auto stepWith = [&](const std::string& broadPhase) {
+        load(points("9.2 5.1 1"), wall(10, broadPhase));
+        displace<Vec3Types>("dest", {Vec3(80, 0, 10)});
+        displace<Vec3Types>("from", {Vec3()});
+        return step(0.5, 0.01);
+    };
+    const double all = stepWith("");
+    EXPECT_GT(all, 0.03);
+    EXPECT_LT(all, 0.04);  // 0.0445 for the triangles that start under the point
+    for (const char* method : {"0", "2"})
+        EXPECT_EQ(stepWith("<AABBBroadPhase name='broadPhase' geometry='@geometry' nbox='10 10 1' method='" +
+                           std::string(method) + "'/>"),
+                  all)
+            << "method " << method;
+}
+
+TEST_F(LargestSafeStepTest, APlateThatTurnsDoesNotPassOverAPoint) {
+    // a closed plate, its vertices on straight lines: the point starts behind the triangle that it meets from the front
+    const std::vector<std::array<Vec3, 9>> cases = {
+        {Vec3(9.23419, 12.3763, -0.044069), Vec3(14.2399, 6.89936, -10.9016), Vec3(14.2399, 10.5623, -3.06709),
+         Vec3(10.577, 6.89936, 3.03646), Vec3(10.577, 10.5623, 10.871), Vec3(13.4565, 5.50555, -10.9016),
+         Vec3(13.4565, 9.16845, -3.06709), Vec3(9.79355, 5.50555, 3.03646), Vec3(9.79355, 9.16845, 10.871)},
+        {Vec3(-3.07935, -3.83755, -0.409498), Vec3(-26.7042, -4.04657, 18.7397), Vec3(-26.7042, -16.0478, 4.95393),
+         Vec3(-14.703, -4.04657, 7.7167), Vec3(-14.703, -16.0478, -6.06904), Vec3(-25.3257, -2.94427, 18.7397),
+         Vec3(-25.3257, -14.9455, 4.95393), Vec3(-13.3244, -2.94427, 7.7167), Vec3(-13.3244, -14.9455, -6.06904)},
+        {Vec3(3.66219, 13.5601, -0.282442), Vec3(-3.07616, 7.66275, -4.71543), Vec3(-3.07616, 14.9925, -6.71209),
+         Vec3(-10.4059, 7.66275, 8.78106), Vec3(-10.4059, 14.9925, 6.7844), Vec3(-2.87649, 6.3131, -4.71543),
+         Vec3(-2.87649, 13.6428, -6.71209), Vec3(-10.2062, 6.3131, 8.78106), Vec3(-10.2062, 13.6428, 6.7844)},
+        {Vec3(9.08525, -2.31751, -0.506623), Vec3(20.2201, -9.68033, -2.7874), Vec3(20.2201, -0.106236, -14.1408),
+         Vec3(10.646, -9.68033, 6.95079), Vec3(10.646, -0.106236, -4.40266), Vec3(21.3555, -10.6541, -2.7874),
+         Vec3(21.3555, -1.08005, -14.1408), Vec3(11.7814, -10.6541, 6.95079), Vec3(11.7814, -1.08005, -4.40266)}};
+    const std::string plate =
+        "<Node name='dest'><TriangleSetTopologyContainer name='topology' position='0 0 -1  10 0 -1  0 10 -1  10 10 -1  "
+        "0 0 0  10 0 0  0 10 0  10 10 0' triangles='0 2 1  1 2 3  4 5 6  5 7 6  0 1 4  1 5 4  2 6 3  3 6 7  0 4 2  "
+        "2 4 6  1 3 5  3 7 5'/><MechanicalObject name='state' template='Vec3d' position='@topology.position'/>"
+        "<TriangleGeometry name='geometry' mstate='@state' topology='@topology'/></Node>";
+    for (const auto& c : cases) {
+        std::stringstream p;
+        p.precision(12);
+        p << c[0];
+        load(points(p.str()), plate);
+        displace<Vec3Types>("from", {Vec3()});
+        displace<Vec3Types>("dest", std::vector<Vec3>(c.begin() + 1, c.end()));
+        const double part = step();
+        double closest = 1e9;
+        const auto vertex = [&](unsigned i, double t) {
+            return Vec3(i % 2 ? 10 : 0, i / 2 % 2 ? 10 : 0, i / 4 ? 0 : -1) + c[1 + i] * t;
+        };
+        const unsigned faces[12][3] = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4},
+                                       {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+        for (int k = 0; k <= 1000; k++)
+            for (const auto& f : faces) {
+                const double t = part * k / 1000.0;
+                closest = std::min(closest,
+                                   ccd::pointTriangleDistance(c[0], vertex(f[0], t), vertex(f[1], t), vertex(f[2], t)));
+            }
+        EXPECT_GT(closest, 0.5) << c[0];
+    }
 }
 
 TEST_F(LargestSafeStepTest, WithoutGeometryNothingIsLimited) {

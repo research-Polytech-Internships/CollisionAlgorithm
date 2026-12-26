@@ -106,12 +106,15 @@ SOFA_COLLISIONALGORITHM_API std::vector<BaseProximity::SPtr> sweptPoints(const B
  * solver.
  *
  * The surface is oriented: its front is the side from which the vertices of the triangles turn counterclockwise. A
- * triangle does not limit an element that starts entirely behind it, which can thus come back. Nothing is lost on a
- * closed surface, where an element that is outside meets the front of a triangle first.
+ * triangle does not limit an element that starts entirely behind it, which can thus come back, unless the triangle
+ * turns so much that the element could come to its front and go behind it again. Nothing is lost on a closed surface,
+ * where an element that is outside meets the front of a triangle first.
  *
  * `displacement` is a vector of the states of both geometries (each reads its own); the positions, and the broad phase
- * of `dest` if any, must be the current ones. Every vertex is moved on a straight line: for the elements of a body that
- * turns, and between the samples of a curve, the result is exact to first order only.
+ * of `dest` if any, must be the current ones: a surface that moved since its cells were filled is not found. Every
+ * vertex is moved on a straight line. A point carried by a frame that turns by an angle a leaves that line by about
+ * a^2 / 2 times its distance to the frame: it can go through a wall thinner than that. The same holds between the
+ * samples of a curve.
  */
 SOFA_COLLISIONALGORITHM_API double largestSafeStep(BaseGeometry* from, BaseGeometry* dest,
                                                    core::VecDerivId displacement, double minDistance,
