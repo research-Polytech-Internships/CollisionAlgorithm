@@ -91,3 +91,25 @@ TEST_F(FindClosestProximityTest, FilterStillRejectsFarProximities) {
     EXPECT_TRUE(std::isnan(closestX(geometry, 5.0, 0.1)));
     EXPECT_NEAR(closestX(geometry, 5.0, 3.0), 2.7, 1e-12);
 }
+
+TEST_F(FindClosestProximityTest, GridSearchGoesOnWhenTheFilterRefusesTheClosestPoint) {
+    const BaseAlgorithm::FilterFUNC refuseTheFirstPoints =
+        [](const BaseProximity::SPtr&, const BaseProximity::SPtr& b) { return b->getPosition()[0] > 5; };
+    for (const char* broadPhase :
+         {"", "<AABBBroadPhase geometry='@geometry' nbox='8 8 8' method='0'/>",
+          "<AABBBroadPhase geometry='@geometry' nbox='8 8 8' method='2'/>",
+          "<FullAABBBroadPhase geometry='@geometry' nbox='8 8 8'/>", "<BVHBroadPhase geometry='@geometry'/>"}) {
+        BaseGeometry* geometry = load(kPositions, broadPhase);
+        ASSERT_NE(geometry, nullptr);
+        const auto find = Operations::FindClosestProximity::Operation::get(geometry);
+        const auto project = Operations::Project::Operation::get(geometry);
+        const BaseProximity::SPtr query(new FixedProximity(sofa::type::Vec3(2.4, 0, 0)));
+        for (double maxDistance : {8.0, std::numeric_limits<double>::max()}) {
+            const auto found = find(query, geometry, project, refuseTheFirstPoints, maxDistance);
+            ASSERT_NE(found, nullptr) << broadPhase << " maximum distance " << maxDistance;
+            EXPECT_NEAR(found->getPosition()[0], 10, 1e-12) << broadPhase;
+        }
+        sofa::simulation::node::unload(root);
+        root.reset();
+    }
+}
