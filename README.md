@@ -143,12 +143,12 @@ components are **off by default**.
 | `HermiteEdgeGeometry` and `HermiteEdgeProximity` (on `Rigid3d` frames) | cubic curve between two frames, exact Jacobian |
 | `toolbox/ProximityKey.h` | identity of a pair from one step to the next (`PairMatcher`) |
 | `toolbox/DistanceDerivatives.h` | distance, gradient and Hessian (frozen or with the projection term) of a pair |
-| `toolbox/TimeOfImpact.h`, `operations/TimeOfImpact` | continuous collision detection: point-triangle, edge-triangle, edge-edge, polyline; `largestSafeStep`: part of a motion that keeps a fraction of every gap, for the step filter of a solver |
+| `toolbox/TimeOfImpact.h`, `operations/TimeOfImpact` | continuous collision detection: point-triangle, edge-triangle, edge-edge, polyline; `largestSafeStep`: part of a motion that keeps a fraction of the gap to every triangle that the element is in front of, for the step filter of a solver |
 | `SweptSphereAlgorithm`, `RadiusProfile`, `SweptSurfaceProximity`, `toolbox/SweptSphere.h` | volumes swept by a sphere of linear radius: rod against point, triangles, curve; rod in a bore (`contained`) |
 | `AxialFilter` (`keep` = notBeyond, inside, behind) | filter on the axial part of the offset of a pair on a Hermite curve: drops the nodes that left the tip of a tube, keeps the guide behind its base |
 
 Known limits: the swept tests move the vertices on straight lines; `findFirstImpact` assumes a fixed surface; the swept-sphere algorithm has no broad phase; `AxialFilter` `behind` is valid for a curve of one edge only.
-Unit tests are in `tests/unit` (15 executables); the swept-sphere volumes are tested in `HermiteEdgeTest`, the filter in `AxialFilterTest`.
+Unit tests are in `tests/unit` (16 executables); the swept-sphere volumes are tested in `HermiteEdgeTest`, the filter in `AxialFilterTest`.
 
 ## Acknowledgments
 This project builds upon the original repository from 
