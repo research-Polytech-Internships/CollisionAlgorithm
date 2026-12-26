@@ -29,23 +29,9 @@ using Vec3 = sofa::type::Vec3d;
 /// Closest point of the triangle (a, b, c) to p (Ericson, Real-Time Collision Detection, 5.1.5).
 inline Vec3 closestPointOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
     const Vec3 ab = b - a, ac = c - a, ap = p - a;
-    const double d1 = ab * ap, d2 = ac * ap;
-    if (d1 <= 0 && d2 <= 0) return a;
-    const Vec3 bp = p - b;
-    const double d3 = ab * bp, d4 = ac * bp;
-    if (d3 >= 0 && d4 <= d3) return b;
-    const double vc = d1 * d4 - d3 * d2;
-    if (vc <= 0 && d1 >= 0 && d3 <= 0 && d1 > d3) return a + ab * (d1 / (d1 - d3));
-    const Vec3 cp = p - c;
-    const double d5 = ab * cp, d6 = ac * cp;
-    if (d6 >= 0 && d5 <= d6) return c;
-    const double vb = d5 * d2 - d1 * d6;
-    if (vb <= 0 && d2 >= 0 && d6 <= 0 && d2 > d6) return a + ac * (d2 / (d2 - d6));
-    const double va = d3 * d6 - d5 * d4;
-    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0 && (d4 - d3) + (d5 - d6) > 0)
-        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
-    // two sides less than 1e-6 rad apart: the areas are only round-off, the closest point of the sides is taken
-    if (!(cross(ab, ac).norm2() > 1.0e-12 * (ab * ab) * (ac * ac))) {
+    // a triangle 1e6 times longer than wide: its area is only round-off, the closest point of the sides is taken
+    const double longest = std::max(ab * ab, ac * ac);
+    if (!(cross(ab, ac).norm2() > 1.0e-12 * longest * longest)) {
         Vec3 best = a;
         const std::array<std::array<Vec3, 2>, 3> sides = {std::array<Vec3, 2>{a, b}, {a, c}, {b, c}};
         for (const auto& side : sides) {
@@ -56,6 +42,20 @@ inline Vec3 closestPointOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, 
         }
         return best;
     }
+    const double d1 = ab * ap, d2 = ac * ap;
+    if (d1 <= 0 && d2 <= 0) return a;
+    const Vec3 bp = p - b;
+    const double d3 = ab * bp, d4 = ac * bp;
+    if (d3 >= 0 && d4 <= d3) return b;
+    const double vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return a + ab * (d1 / (d1 - d3));
+    const Vec3 cp = p - c;
+    const double d5 = ab * cp, d6 = ac * cp;
+    if (d6 >= 0 && d5 <= d6) return c;
+    const double vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return a + ac * (d2 / (d2 - d6));
+    const double va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
     const double denom = 1.0 / (va + vb + vc);
     return a + ab * (vb * denom) + ac * (vc * denom);
 }
@@ -354,7 +354,9 @@ inline double safeStep(const std::vector<Vec3>& points, const std::vector<Vec3>&
  *
  * The height of a point p over the plane, (p - a) . n with n not normalized, is a polynomial of degree 3 of the time,
  * and stays between its Bernstein coefficients c0..c3.  If they are all negative, p stays behind.  If they never
- * decrease, neither does the height.  Both hold for the points between two vertices when they hold for the vertices.
+ * decrease (but for round-off: p may not move), neither does the height.  Both hold for the points between two vertices
+ * when they hold for the vertices.  If the triangle does not turn, n is constant and the heights are linear: whatever
+ * the vertices do, a point that comes to the front does not go back.
  */
 inline bool onlyComesOut(const std::vector<Vec3>& points, const std::vector<Vec3>& displacements,
                          const std::array<Vec3, 3>& tri, const std::array<Vec3, 3>& dtri) {
@@ -364,15 +366,43 @@ inline bool onlyComesOut(const std::vector<Vec3>& points, const std::vector<Vec3
     bool behind = true, increasing = true;
     for (size_t i = 0; i < points.size(); i++) {
         const Vec3 d0 = points[i] - tri[0], d1 = d0 + displacements[i] - dtri[0];
-        if (!(d0 * n0 < -1.0e-9 * d0.norm() * n0.norm())) return false;
+        const double tolerance = 1.0e-9 * d0.norm() * n0.norm();
+        if (!(d0 * n0 < -tolerance)) return false;
         const std::array<double, 4> c = {d0 * n0, (2.0 * (d0 * n1) + d1 * n0) / 3.0, (d0 * n2 + 2.0 * (d1 * n1)) / 3.0,
                                          d1 * n2};
         for (int k = 1; k < 4; k++) {
             behind = behind && c[k] <= 0.0;
-            increasing = increasing && c[k] >= c[k - 1];
+            increasing = increasing && c[k] >= c[k - 1] - tolerance;
         }
     }
-    return behind || increasing;
+    const double still = 1.0e-12 * n0.norm();
+    return behind || increasing || ((n1 - n0).norm() <= still && (n2 - n0).norm() <= still);
+}
+
+/**
+ * safeStep of a segment against a triangle that has a front (see onlyComesOut): the part of the segment that starts
+ * behind the plane of the triangle is free to come out.
+ */
+inline double safeStepInFront(const std::array<Vec3, 2>& points, const std::array<Vec3, 2>& displacements,
+                              const std::array<Vec3, 3>& tri, const std::array<Vec3, 3>& dtri, double minDistance,
+                              double keptFraction) {
+    std::vector<Vec3> x = {points[0], points[1]}, dx = {displacements[0], displacements[1]};
+    const Vec3 n = cross(tri[1] - tri[0], tri[2] - tri[0]);
+    const double h0 = (x[0] - tri[0]) * n, h1 = (x[1] - tri[0]) * n;
+    // cut just behind the plane, so that the part behind is strictly behind
+    const double cut = -1.0e-8 * std::max((x[0] - tri[0]).norm(), (x[1] - tri[0]).norm()) * n.norm();
+    if (std::min(h0, h1) < cut && std::max(h0, h1) > cut) {
+        const int back = h0 < h1 ? 0 : 1;
+        const double s = (cut - h0) / (h1 - h0);
+        const Vec3 middle = x[0] + (x[1] - x[0]) * s, dMiddle = dx[0] + (dx[1] - dx[0]) * s;
+        if (onlyComesOut({x[back], middle}, {dx[back], dMiddle}, tri, dtri)) {
+            x[back] = middle;
+            dx[back] = dMiddle;
+        }
+    } else if (onlyComesOut(x, dx, tri, dtri)) {
+        return 1.0;
+    }
+    return safeStep(x, dx, tri, dtri, minDistance, keptFraction);
 }
 
 }  // namespace sofa::collisionalgorithm::toolbox::ccd

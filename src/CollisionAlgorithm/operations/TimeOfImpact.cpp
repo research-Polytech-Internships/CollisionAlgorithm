@@ -259,9 +259,12 @@ double largestSafeStep(BaseGeometry* from, BaseGeometry* dest, core::VecDerivId 
             if (const auto triangle = std::dynamic_pointer_cast<TriangleElement>(e)) {
                 const TriangleMotion vertices = verticesOf(*triangle);
                 const TriangleMotion moves = surfaceMotion.of(*triangle);
-                if (toolbox::ccd::onlyComesOut(points, displacements, vertices, moves)) continue;
-                safe = std::min(
-                    safe, toolbox::ccd::safeStep(points, displacements, vertices, moves, minDistance, keptFraction));
+                for (std::size_t i = 0; i == 0 || i + 1 < points.size(); i++) {
+                    const std::size_t j = std::min(i + 1, points.size() - 1);
+                    safe = std::min(safe, toolbox::ccd::safeStepInFront({points[i], points[j]},
+                                                                        {displacements[i], displacements[j]}, vertices,
+                                                                        moves, minDistance, keptFraction));
+                }
             }
     }
     return safe;

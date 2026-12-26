@@ -82,6 +82,18 @@ TEST(SafeStepTest, ADegenerateTriangleIsASegmentOrAPoint) {
     }
 }
 
+TEST(SafeStepTest, ATriangleWithTwoVerticesAlmostTogetherIsASegment) {
+    std::mt19937 gen(13);
+    const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
+    const auto v = [&] { return Vec3(u(-1, 1), u(-1, 1), u(-1, 1)); };
+    for (int n = 0; n < 100000; n++) {
+        const Vec3 a = v(), b = a + v() * std::pow(10.0, -u(8, 17)), c = v(), p = v() * 3.0;
+        const double expected = ccd::segmentSegmentDistance(p, p, a, c);
+        ASSERT_NEAR(ccd::pointTriangleDistance(p, a, b, c), expected, 1e-7) << "configuration " << n;
+        ASSERT_NEAR(ccd::pointTriangleDistance(p, c, a, b), expected, 1e-7) << "configuration " << n;
+    }
+}
+
 TEST(SafeStepTest, TheKeptDistanceHoldsAllAlongRandomMotions) {
     std::mt19937 gen(5);
     const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
@@ -129,15 +141,37 @@ TEST(SafeStepTest, TheKeptDistanceHoldsAllAlongRandomMotions) {
     EXPECT_LT(limited, 5000);
 }
 
+TEST(SafeStepTest, AnEndThatDoesNotMoveDoesNotKeepTheOtherBehind) {
+    std::mt19937 gen(5);
+    const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
+    const Tri tri = {Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(0, 10, 0)};
+    for (int n = 0; n < 1000; n++) {
+        // the round-off of the heights of the end at rest is not a motion, even when the triangle turns slightly
+        const double z = u(-0.1, -0.001), turn = n % 2 ? u(-1e-9, 1e-9) : 0.0;
+        const std::vector<Vec3> points = {Vec3(2, 2, z), Vec3(4, 2, z)};
+        EXPECT_TRUE(ccd::onlyComesOut(points, {Vec3(), Vec3(0, 0, 3)}, tri, {Vec3(), Vec3(0, 0, -turn), Vec3()})) << z;
+    }
+}
+
+TEST(SafeStepTest, ATriangleThatTurnsInsideOutIsNotOneThatDoesNotTurn) {
+    // stretched along x by 1 - 2 t, along y by 1 + 2 t: the normal starts along z, with a null derivative, and flips
+    const Tri tri = {Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0)}, dtri = {Vec3(), Vec3(-2, 0, 0), Vec3(0, 2, 0)};
+    EXPECT_FALSE(ccd::onlyComesOut({Vec3(0.1, 0.1, -1)}, {Vec3(0, 0, 3)}, tri, dtri));
+    EXPECT_TRUE(ccd::onlyComesOut({Vec3(0.1, 0.1, -1)}, {Vec3(0, 0, 3)}, tri, STILL));
+}
+
 TEST(SafeStepTest, WhatOnlyComesOutDoesNotGoBackBehind) {
     std::mt19937 gen(3);
     const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
     const auto v = [&](double a) { return Vec3(u(-a, a), u(-a, a), u(-a, a)); };
-    int out = 0, stays = 0, wrong = 0, refused = 0, still = 0;
+    int out = 0, stays = 0, wrong = 0, refused = 0, still = 0;  // out and stays: with a triangle that turns
     for (int n = 0; n < 40000; n++) {
-        const double turn = n % 4 ? 1.0 : 0.0;  // one time out of four, the triangle does not turn
-        const Tri tri = {v(1), v(1), v(1)}, dtri = {v(turn), v(turn), v(turn)};
-        const std::vector<Vec3> points = {v(2), v(2)}, moves = {v(3), v(3)};
+        // one time out of two, the triangle does not turn; one time out of four, the first end does not move
+        const bool turns = n % 2;
+        const Vec3 translation = v(1);
+        const Tri tri = {v(1), v(1), v(1)},
+                  dtri = turns ? Tri{v(1), v(1), v(1)} : Tri{translation, translation, translation};
+        const std::vector<Vec3> points = {v(2), v(2)}, moves = {n % 4 < 2 ? dtri[0] : v(3), v(3)};
         // (height of the point s of the segment at the time t, not normalized)
         const auto height = [&](double s, double t) {
             const Vec3 a = tri[0] + dtri[0] * t, b = tri[1] + dtri[1] * t, c = tri[2] + dtri[2] * t;
@@ -160,18 +194,43 @@ TEST(SafeStepTest, WhatOnlyComesOutDoesNotGoBackBehind) {
         }
         if (accepted) {
             wrong += back;
-            (front ? out : stays)++;
-        } else if (turn == 0.0 && (height(0, 1) > height(0, 0)) == (height(1, 1) > height(1, 0))) {
-            still++;  // both ends go the same way, straight: nothing to refuse
+            if (turns) (front ? out : stays)++;
+        } else if (!turns) {
+            still++;  // the heights are linear: whatever the two ends do, nothing goes back behind
         } else {
             refused++;
         }
     }
     EXPECT_EQ(wrong, 0);
     EXPECT_EQ(still, 0);
-    EXPECT_GT(out, 500);
-    EXPECT_GT(stays, 500);
+    EXPECT_GT(out, 300);
+    EXPECT_GT(stays, 300);
     EXPECT_GT(refused, 500);
+}
+
+TEST(SafeStepTest, TheSegmentIsCutWhereItCrossesThePlane) {
+    std::mt19937 gen(17);
+    const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
+    const auto v = [&](double a) { return Vec3(u(-a, a), u(-a, a), u(-a, a)); };
+    int cut = 0, whole = 0;
+    for (int n = 0; n < 20000; n++) {
+        const Tri tri = {v(1), v(1), v(1)}, dtri = {v(1), v(1), v(1)};
+        const std::array<Vec3, 2> x = {v(3), v(3)}, dx = {v(3), v(3)};
+        const Vec3 normal = cross(tri[1] - tri[0], tri[2] - tri[0]);
+        const double h0 = dot(x[0] - tri[0], normal), h1 = dot(x[1] - tri[0], normal);
+        if (h0 * h1 >= 0.0) continue;
+        const double s = h0 / (h0 - h1) + (h0 < 0.0 ? -1e-7 : 1e-7);  // just behind: it still crosses the triangle
+        if (s < 0.0 || s > 1.0) continue;
+        const Vec3 middle = x[0] * (1.0 - s) + x[1] * s, dMiddle = dx[0] * (1.0 - s) + dx[1] * s;
+        const int back = h0 < 0.0 ? 0 : 1, front = 1 - back;
+        const bool free = ccd::onlyComesOut({x[back], middle}, {dx[back], dMiddle}, tri, dtri);
+        const double expected = free ? ccd::safeStep({middle, x[front]}, {dMiddle, dx[front]}, tri, dtri, 0.05, 0.1)
+                                     : ccd::safeStep({x[0], x[1]}, {dx[0], dx[1]}, tri, dtri, 0.05, 0.1);
+        EXPECT_NEAR(ccd::safeStepInFront(x, dx, tri, dtri, 0.05, 0.1), expected, 1e-4) << "configuration " << n;
+        if (expected < 1.0) (free ? cut : whole)++;
+    }
+    EXPECT_GT(cut, 100);
+    EXPECT_GT(whole, 100);
 }
 
 // ---- on geometries ----
@@ -383,6 +442,33 @@ TEST_F(LargestSafeStepTest, APlateThatTurnsDoesNotPassOverAPoint) {
                                    ccd::pointTriangleDistance(c[0], vertex(f[0], t), vertex(f[1], t), vertex(f[2], t)));
             }
         EXPECT_GT(closest, 0.5) << c[0];
+    }
+}
+
+TEST_F(LargestSafeStepTest, ACurveAcrossTheSurfaceComesOut) {
+    // half of the curve is behind the wall: only the other half is stopped
+    load(
+        "<EdgeSetTopologyContainer name='topology' position='2.2 3.1 -2  8.2 3.1 2' edges='0 1'/>"
+        "<MechanicalObject name='state' template='Rigid3d' position='2.2 3.1 -2 0 0 0 1  8.2 3.1 2 0 0 0 1'/>"
+        "<HermiteEdgeGeometry name='geometry' mstate='@state' topology='@topology'/>",
+        wall(10));
+    displace<Vec3Types>("dest", {Vec3()});
+    displace<Rigid>("from", {Rigid::Deriv(Vec3(0, 0, 5), Vec3())});
+    EXPECT_EQ(step(), 1.0);
+    displace<Rigid>("from", {Rigid::Deriv(Vec3(0, 0, -5), Vec3())});
+    EXPECT_LT(step(), 0.4);  // the half in front is still stopped
+}
+
+TEST_F(LargestSafeStepTest, AnEdgeAcrossTheSurfaceComesOut) {
+    // the last ones cross the wall at a vertex, on a side and on a diagonal of its triangles
+    for (const char* body : {"2.2 3.1 -2  8.2 3.1 1", "2.2 3.1 1  8.2 3.1 -2", "2 3 -2  6.5 3 1", "2 3.4 -2  6.5 3.4 1",
+                             "2.3 3.4 -2  7.1 3.4 1"}) {
+        load(edges(body, "0 1"), wall(10));
+        displace<Vec3Types>("dest", {Vec3()});
+        displace<Vec3Types>("from", {Vec3(0, 0, 5)});
+        EXPECT_EQ(step(), 1.0) << body;
+        displace<Vec3Types>("from", {Vec3(0, 0, -5)});
+        EXPECT_LT(step(), 0.1) << body;  // the end in front, 1 above the wall, is still stopped
     }
 }
 

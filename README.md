@@ -147,7 +147,7 @@ components are **off by default**.
 | `SweptSphereAlgorithm`, `RadiusProfile`, `SweptSurfaceProximity`, `toolbox/SweptSphere.h` | volumes swept by a sphere of linear radius: rod against point, triangles, curve; rod in a bore (`contained`) |
 | `AxialFilter` (`keep` = notBeyond, inside, behind) | filter on the axial part of the offset of a pair on a Hermite curve: drops the nodes that left the tip of a tube, keeps the guide behind its base |
 
-Known limits: the swept tests assume a fixed surface; the swept-sphere algorithm has no broad phase; `AxialFilter` `behind` is valid for a curve of one edge only.
+Known limits: the swept tests move the vertices on straight lines; `findFirstImpact` assumes a fixed surface; the swept-sphere algorithm has no broad phase; `AxialFilter` `behind` is valid for a curve of one edge only.
 Unit tests are in `tests/unit` (15 executables); the swept-sphere volumes are tested in `HermiteEdgeTest`, the filter in `AxialFilterTest`.
 
 ## Acknowledgments
