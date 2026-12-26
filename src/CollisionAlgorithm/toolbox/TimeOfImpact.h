@@ -29,6 +29,19 @@ using Vec3 = sofa::type::Vec3d;
 /// Closest point of the triangle (a, b, c) to p (Ericson, Real-Time Collision Detection, 5.1.5).
 inline Vec3 closestPointOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
     const Vec3 ab = b - a, ac = c - a, ap = p - a;
+    // a triangle 1e6 times longer than wide: its area is only round-off, the closest point of the sides is taken
+    const double longest = std::max(ab * ab, ac * ac);
+    if (!(cross(ab, ac).norm2() > 1.0e-12 * longest * longest)) {
+        Vec3 best = a;
+        const std::array<std::array<Vec3, 2>, 3> sides = {std::array<Vec3, 2>{a, b}, {a, c}, {b, c}};
+        for (const auto& side : sides) {
+            const Vec3 e = side[1] - side[0];
+            const double e2 = e * e;
+            const Vec3 q = e2 > 0 ? side[0] + e * std::clamp((e * (p - side[0])) / e2, 0.0, 1.0) : side[0];
+            if ((p - q).norm() < (p - best).norm()) best = q;
+        }
+        return best;
+    }
     const double d1 = ab * ap, d2 = ac * ap;
     if (d1 <= 0 && d2 <= 0) return a;
     const Vec3 bp = p - b;
@@ -276,6 +289,120 @@ inline TimeOfImpactResult polylineTriangle(const std::vector<Vec3>& points, cons
     if (points.size() != displacements.size() || points.empty()) return none;
     auto dist = [&](double t) { return polylineTriangleClosest(points, displacements, tri, dtri, t).distance; };
     return advance(dist, approachSpeedBound(displacements, dtri), minDistance, relativeTolerance, maxIterations);
+}
+
+/**
+ * Part of a motion, in [0, 1], that keeps a fraction of the distance between a polyline (a point, a segment, samples of
+ * a curve: see polylineTriangle) and a triangle, for a solver that must not follow its step into the contact.
+ *
+ * Over the returned part, the distance d of each segment stays above floor + keptFraction * (d(0) - floor), where floor
+ * is minDistance, or 0 for a segment that starts below it: that one is only kept from the triangle itself, so that a
+ * pair already too close does not block every motion. A segment that crosses the triangle at the start has no distance
+ * to keep and is ignored. The motion is not cut more than needed: it stops within a tenth of the way to the bound.
+ *
+ * Each advance uses the plane between the two closest points: along its normal every vertex moves at a constant speed,
+ * so the time until which the two convex sets stay separated by the bound is known.  It is never shorter than the
+ * additive advance of `advance`, and a motion along the surface, with a gap that stays the same, is accepted at once
+ * instead of one gap at a time.
+ */
+inline double safeStep(const std::vector<Vec3>& points, const std::vector<Vec3>& displacements,
+                       const std::array<Vec3, 3>& tri, const std::array<Vec3, 3>& dtri, double minDistance,
+                       double keptFraction, int maxIterations = 1000) {
+    if (points.size() != displacements.size() || points.empty()) return 1.0;
+    double safe = 1.0;
+    const size_t last = points.size() - 1;
+    for (size_t i = 0; i < std::max<size_t>(1, last); i++) {
+        const std::array<Vec3, 2> x = {points[i], points[std::min(i + 1, last)]};
+        const std::array<Vec3, 2> dx = {displacements[i], displacements[std::min(i + 1, last)]};
+        double t = 0.0, bound = 0.0, tolerance = 0.0;
+        for (int it = 0; it < maxIterations && t < safe; it++) {
+            const Vec3 p = x[0] + dx[0] * t, q = x[1] + dx[1] * t;
+            const Vec3 a = tri[0] + dtri[0] * t, b = tri[1] + dtri[1] * t, c = tri[2] + dtri[2] * t;
+            const SegmentClosest closest = segmentTriangleClosest(p, q, a, b, c);
+            const double d = closest.distance;
+            if (it == 0) {
+                if (!(d > 0.0)) {
+                    t = 1.0;
+                    break;
+                }
+                const double floor = d > minDistance ? minDistance : 0.0;
+                bound = floor + keptFraction * (d - floor);
+                tolerance = 0.1 * (d - bound);
+            }
+            if (it > 0 && d - bound <= tolerance) break;
+
+            const Vec3 on = p + (q - p) * closest.s;
+            const Vec3 n = (on - closestPointOnTriangle(on, a, b, c)) / d;
+            double separated = 1.0;  // while every vertex of the segment is above every vertex of the triangle by bound
+            for (int k = 0; k < 2; k++)
+                for (int j = 0; j < 3; j++) {
+                    const double rate = n * (dx[k] - dtri[j]);
+                    if (rate >= 0.0) continue;
+                    const double gap = n * ((k ? q : p) - (j == 0 ? a : (j == 1 ? b : c)));
+                    separated = std::min(separated, std::max(0.0, gap - bound) / -rate);
+                }
+            t += separated;
+        }
+        safe = std::min(safe, t);
+    }
+    return safe;
+}
+
+/**
+ * True if a polyline starts strictly behind a triangle, whose vertices turn counterclockwise seen from the front, and
+ * none of its points can come to the front of its plane and go back behind during the motion (false: it may).
+ *
+ * The height of a point p over the plane, (p - a) . n with n not normalized, is a polynomial of degree 3 of the time,
+ * and stays between its Bernstein coefficients c0..c3.  If they are all negative, p stays behind.  If they never
+ * decrease (but for round-off: p may not move), neither does the height.  Both hold for the points between two vertices
+ * when they hold for the vertices.  If the triangle does not turn, n is constant and the heights are linear: whatever
+ * the vertices do, a point that comes to the front does not go back.
+ */
+inline bool onlyComesOut(const std::vector<Vec3>& points, const std::vector<Vec3>& displacements,
+                         const std::array<Vec3, 3>& tri, const std::array<Vec3, 3>& dtri) {
+    const Vec3 e1 = tri[1] - tri[0], e2 = tri[2] - tri[0];
+    const Vec3 f1 = e1 + dtri[1] - dtri[0], f2 = e2 + dtri[2] - dtri[0];
+    const Vec3 n0 = cross(e1, e2), n1 = (cross(e1, f2) + cross(f1, e2)) * 0.5, n2 = cross(f1, f2);
+    bool behind = true, increasing = true;
+    for (size_t i = 0; i < points.size(); i++) {
+        const Vec3 d0 = points[i] - tri[0], d1 = d0 + displacements[i] - dtri[0];
+        const double tolerance = 1.0e-9 * d0.norm() * n0.norm();
+        if (!(d0 * n0 < -tolerance)) return false;
+        const std::array<double, 4> c = {d0 * n0, (2.0 * (d0 * n1) + d1 * n0) / 3.0, (d0 * n2 + 2.0 * (d1 * n1)) / 3.0,
+                                         d1 * n2};
+        for (int k = 1; k < 4; k++) {
+            behind = behind && c[k] <= 0.0;
+            increasing = increasing && c[k] >= c[k - 1] - tolerance;
+        }
+    }
+    const double still = 1.0e-12 * n0.norm();
+    return behind || increasing || ((n1 - n0).norm() <= still && (n2 - n0).norm() <= still);
+}
+
+/**
+ * safeStep of a segment against a triangle that has a front (see onlyComesOut): the part of the segment that starts
+ * behind the plane of the triangle is free to come out.
+ */
+inline double safeStepInFront(const std::array<Vec3, 2>& points, const std::array<Vec3, 2>& displacements,
+                              const std::array<Vec3, 3>& tri, const std::array<Vec3, 3>& dtri, double minDistance,
+                              double keptFraction) {
+    std::vector<Vec3> x = {points[0], points[1]}, dx = {displacements[0], displacements[1]};
+    const Vec3 n = cross(tri[1] - tri[0], tri[2] - tri[0]);
+    const double h0 = (x[0] - tri[0]) * n, h1 = (x[1] - tri[0]) * n;
+    // cut just behind the plane, so that the part behind is strictly behind
+    const double cut = -1.0e-8 * std::max((x[0] - tri[0]).norm(), (x[1] - tri[0]).norm()) * n.norm();
+    if (std::min(h0, h1) < cut && std::max(h0, h1) > cut) {
+        const int back = h0 < h1 ? 0 : 1;
+        const double s = (cut - h0) / (h1 - h0);
+        const Vec3 middle = x[0] + (x[1] - x[0]) * s, dMiddle = dx[0] + (dx[1] - dx[0]) * s;
+        if (onlyComesOut({x[back], middle}, {dx[back], dMiddle}, tri, dtri)) {
+            x[back] = middle;
+            dx[back] = dMiddle;
+        }
+    } else if (onlyComesOut(x, dx, tri, dtri)) {
+        return 1.0;
+    }
+    return safeStep(x, dx, tri, dtri, minDistance, keptFraction);
 }
 
 }  // namespace sofa::collisionalgorithm::toolbox::ccd

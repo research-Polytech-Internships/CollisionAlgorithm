@@ -95,4 +95,30 @@ SOFA_COLLISIONALGORITHM_API FirstImpact findFirstImpactPolyline(const std::vecto
                                                                 double relativeTolerance = 0.1,
                                                                 const SurfaceMotion& surfaceMotion = SurfaceMotion());
 
+/// Proximities that describe an element along its length, for the sweeps: the vertices of a point or of an edge, 9
+/// samples of a Hermite curve. Empty for any other element.
+SOFA_COLLISIONALGORITHM_API std::vector<BaseProximity::SPtr> sweptPoints(const BaseElement::SPtr& element);
+
+/**
+ * Part of a displacement, in [0, 1], over which no element of `from` (points, edges, Hermite curves) loses more than
+ * the fraction 1 - keptFraction of its distance to a triangle of `dest`, counted from minDistance: see
+ * toolbox::ccd::safeStep, also for the elements that start under minDistance. It is meant to limit the step of a
+ * solver.
+ *
+ * The surface is oriented: its front is the side from which the vertices of the triangles turn counterclockwise. The
+ * part of an element that starts behind the plane of a triangle is not limited by it, and can thus come back, unless
+ * the triangle turns and a point of that part could come to the front and go behind again. It may then end closer to
+ * that triangle than the kept fraction. Nothing is lost on a closed surface, where an element that is outside meets the
+ * front of a triangle first.
+ *
+ * `displacement` is a vector of the states of both geometries (each reads its own); the positions, and the broad phase
+ * of `dest` if any, must be the current ones: a surface that moved since its cells were filled is not found. Every
+ * vertex is moved on a straight line. A point carried by a frame that turns by an angle a leaves that line by about
+ * a^2 / 2 times its distance to the frame: it can go through a wall thinner than that. The same holds between the
+ * samples of a curve. The gaps must stay larger than about 1e-6 times the size of the triangles.
+ */
+SOFA_COLLISIONALGORITHM_API double largestSafeStep(BaseGeometry* from, BaseGeometry* dest,
+                                                   core::VecDerivId displacement, double minDistance,
+                                                   double keptFraction);
+
 }  // namespace sofa::collisionalgorithm::Operations::TimeOfImpact
