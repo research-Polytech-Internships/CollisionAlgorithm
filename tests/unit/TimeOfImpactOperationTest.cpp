@@ -237,6 +237,54 @@ TEST_F(TimeOfImpactBroadPhaseTest, NoContactWithAMovingSurfaceIsMissed) {
     sofa::simulation::node::unload(root);
 }
 
+TEST_F(TimeOfImpactBroadPhaseTest, TheDisplacementOfEachVertexIsReadOnce) {
+    auto root = SceneLoaderXML::loadFromMemory("scene", gridScene(12, 0).c_str());
+    ASSERT_NE(root, nullptr);
+    root->init(sofa::core::execparams::defaultInstance());
+    auto* g = dynamic_cast<BaseGeometry*>(root->getChild("surface")->getObject("geometry"));
+    ASSERT_NE(g, nullptr);
+
+    using sofa::type::Vec3;
+    int reads = 0;
+    double moved = 3.0;
+    const auto displacement = [&](const BaseProximity::SPtr& vertex) -> Vec3 {
+        reads++;
+        const Vec3 p = vertex->getPosition();
+        return Vec3(0, 0, p[0] > 11.5 && p[1] > 11.5 ? moved : 0.0);  // one corner only
+    };
+    const auto moving = Operations::TimeOfImpact::makeSurfaceMotion(g, displacement);
+    EXPECT_EQ(reads, 13 * 13);
+    EXPECT_EQ(moving.largest, 3.0);
+    EXPECT_TRUE(moving.displacement);
+
+    moved = 0.0;
+    const auto still = Operations::TimeOfImpact::makeSurfaceMotion(g, displacement);
+    reads = 0;
+    const std::vector<Vec3> points = {Vec3(5.2, 5.3, 1)}, down = {Vec3(0, 0, -2)};
+    EXPECT_TRUE(Operations::TimeOfImpact::findFirstImpactPolyline(points, down, g, 0.0, 0.1, still).hit);
+    EXPECT_EQ(reads, 0);  // a surface at rest is not read again
+    sofa::simulation::node::unload(root);
+}
+
+TEST_F(TimeOfImpactBroadPhaseTest, ASubsetOfAMovingSurfaceMoves) {
+    std::string scene = gridScene(4, 0);
+    scene.insert(scene.rfind("</Node>"),
+                 "<Node name='part'><MechanicalObject template='Vec3d'/>"
+                 "<SubsetGeometry name='geometry' wholeGeometry='@../surface/geometry' indices='0 1 2 3'/></Node>");
+    auto root = SceneLoaderXML::loadFromMemory("scene", scene.c_str());
+    ASSERT_NE(root, nullptr);
+    root->init(sofa::core::execparams::defaultInstance());
+    auto* g = dynamic_cast<BaseGeometry*>(root->getChild("part")->getObject("geometry"));
+    ASSERT_NE(g, nullptr);
+    ASSERT_FALSE(g->begin()->end());
+
+    const auto motion = Operations::TimeOfImpact::makeSurfaceMotion(
+        g, [](const BaseProximity::SPtr&) { return sofa::type::Vec3(0, 0, 3); });
+    EXPECT_EQ(motion.largest, 3.0);
+    EXPECT_TRUE(motion.displacement);
+    sofa::simulation::node::unload(root);
+}
+
 // The swept test inside ClosestProximityAlgorithm (option ccd).
 #include <CollisionAlgorithm/algorithm/ClosestProximityAlgorithm.h>
 

@@ -160,10 +160,15 @@ SurfaceMotion makeSurfaceMotion(BaseGeometry* surface,
     SurfaceMotion motion;
     if (surface == nullptr || !displacement) return motion;
     motion.displacement = displacement;
-    for (auto it = surface->begin(); !it->end(); it++) {
-        const auto triangle = std::dynamic_pointer_cast<TriangleElement>(it->element());
-        if (triangle == nullptr) continue;
-        for (const type::Vec3& d : motion.of(*triangle)) motion.largest = std::max(motion.largest, d.norm());
+    // each vertex once, rather than once per triangle that holds it; the points of the state that no triangle holds are
+    // read too: a surface on the state of a large volume mesh is better in its own mapped node
+    const auto& vertices = surface->pointElements();
+    for (auto it = vertices.cbegin(); it != vertices.cend(); it++)
+        motion.largest = std::max(motion.largest, displacement((*it)->getP0()).norm());
+    if (vertices.size() == 0) {  // the triangles of a SubsetGeometry belong to another geometry
+        for (auto it = surface->begin(); !it->end(); it++)
+            if (const auto triangle = std::dynamic_pointer_cast<TriangleElement>(it->element()))
+                for (const type::Vec3& d : motion.of(*triangle)) motion.largest = std::max(motion.largest, d.norm());
     }
     if (motion.largest == 0.0) motion.displacement = nullptr;
     return motion;
