@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -563,4 +564,43 @@ TEST_F(ClosestProximityAlgorithmTest, ProjectiveKeepsAPairWhoseGapIsAccepted) {
     const auto& output = algorithm->d_output.getValue();
     ASSERT_EQ(output.size(), 1u);
     EXPECT_NEAR(output[0].second->getPosition()[1], -2, 1e-12);
+}
+
+namespace {
+/// Accepts the pairs whose first point has at least the abscissa `minX`; the proximities must exist.
+class MinAbscissaFilter : public sofa::collisionalgorithm::BaseAlgorithm::BaseFilter {
+public:
+    SOFA_CLASS(MinAbscissaFilter, BaseFilter);
+    double minX = 0.0;
+    bool accept(const sofa::collisionalgorithm::BaseProximity::SPtr& from,
+                const sofa::collisionalgorithm::BaseProximity::SPtr& dest) const override {
+        EXPECT_NE(from, nullptr);
+        EXPECT_NE(dest, nullptr);
+        return from != nullptr && dest != nullptr && from->getPosition()[0] >= minX;
+    }
+};
+}  // namespace
+
+// The edge goes up from its first end, whose surroundings the filter refuses: the pair is the lowest accepted one.
+TEST_F(ClosestProximityAlgorithmTest, ProjectiveFollowsTheFiltersThatDoNotLimitTheDistance) {
+    auto* algorithm = load("1 1 0.5", "5 1 4.5", "distance='10'");
+    ASSERT_NE(algorithm, nullptr);
+    const auto filter = sofa::core::objectmodel::New<MinAbscissaFilter>();
+    filter->minX = 2.3;
+    algorithm->addFilter(filter);
+    algorithm->doDetection();
+    const auto& output = algorithm->d_output.getValue();
+    ASSERT_EQ(output.size(), 1u);
+    EXPECT_NEAR(output[0].first->getPosition()[0], 2.3, 0.05);
+}
+
+TEST_F(ClosestProximityAlgorithmTest, ProjectiveGivesTheFiltersOnlyExistingProximities) {
+    auto* algorithm = load("1 1 0.5", "5 1 4.5", "");
+    ASSERT_NE(algorithm, nullptr);
+    algorithm->d_distance.setValue(std::numeric_limits<double>::infinity());
+    const auto filter = sofa::core::objectmodel::New<MinAbscissaFilter>();
+    filter->minX = 100;
+    algorithm->addFilter(filter);
+    algorithm->doDetection();
+    EXPECT_EQ(algorithm->d_output.getValue().size(), 0u);
 }

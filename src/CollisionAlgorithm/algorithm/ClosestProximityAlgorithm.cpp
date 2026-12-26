@@ -110,7 +110,7 @@ void addClosestApproach(const BaseElement::SPtr& element, bool hermite, int iter
         const BaseProximity::SPtr sample = proximityAlong(element, t, hermite);
         // the surface is within `reach` of the midpoint, hence within `reach + extent` of any sample
         const Evaluation e{t, search(sample, reach + extent, closest, search.anyDistance)};
-        if (e.d >= pairDistance) return e;
+        if (closest == nullptr || e.d >= pairDistance) return e;
         double d = e.d;
         if (!search.filter(sample, closest)) d = search(sample, pairDistance, closest, search.filter);
         if (d < pairDistance) {
