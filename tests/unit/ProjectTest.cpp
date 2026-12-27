@@ -90,6 +90,40 @@ TEST(ProjectTest, TetrahedronProjectionIsClampedToTheTetrahedron) {
     EXPECT_NEAR(result.distance, std::sqrt(3.0), 1e-12);
 }
 
+// Near an edge or a vertex a point is outside several faces at once, and the closest one may be any of them.
+TEST(ProjectTest, TetrahedronProjectionIsTheClosestPointWhateverTheFacesAround) {
+    const sofa::type::Vec3 shapes[3][4] = {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}},        // right angles
+                                           {{1, 1, 1}, {1, -1, -1}, {-1, 1, -1}, {-1, -1, 1}},  // regular
+                                           {{0, 0, 0}, {1, 0, 0.1}, {-0.8, 0.6, 0}, {-0.7, -0.6, 0.2}}};  // flattened
+    for (const auto& shape : shapes) {
+        for (int shift = 0; shift < 4; shift++) {  // whatever the order of the vertices
+            sofa::type::Vec3 v[4];
+            BaseProximity::SPtr points[4];
+            for (int i = 0; i < 4; i++) {
+                v[i] = shape[(i + shift) % 4];
+                points[i] = fixedPoint(v[i][0], v[i][1], v[i][2]);
+            }
+            const auto tetrahedron = TetrahedronElement::create(points[0], points[1], points[2], points[3]);
+            for (int k = 0; k < 300; k++) {
+                const sofa::type::Vec3 P(2 * std::sin(1.7 * k), 2 * std::cos(2.9 * k), 2 * std::sin(0.3 * k + 1));
+                const Operations::Project::Result result = toolbox::TetrahedronToolBox::project(P, tetrahedron);
+                double closest = 1e9;
+                const int n = 16;
+                for (int a = 0; a <= n; a++)
+                    for (int b = 0; b <= n - a; b++)
+                        for (int c = 0; c <= n - a - b; c++) {
+                            const int d = n - a - b - c;
+                            const sofa::type::Vec3 Q = (v[0] * a + v[1] * b + v[2] * c + v[3] * d) / double(n);
+                            closest = std::min(closest, (Q - P).norm());
+                        }
+                EXPECT_LE(result.distance, closest + 1e-12) << P;
+                EXPECT_TRUE(result.prox->isNormalized());
+                EXPECT_NEAR(result.distance, (P - result.prox->getPosition()).norm(), 1e-12);
+            }
+        }
+    }
+}
+
 TEST(ProjectTest, PointProjectionKeepsTheDistanceConsistent) {
     const auto point = PointElement::create(fixedPoint(1, 2, 3));
     const sofa::type::Vec3 P(1, 2, 5);
