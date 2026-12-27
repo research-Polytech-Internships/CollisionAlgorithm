@@ -35,7 +35,8 @@ namespace sofa::collisionalgorithm {
  *    does not converge.  It is made for the forces that know how to add up the elements that share an edge
  *    (BarrierContactForceField of ConstraintGeometry); a constraint would count them several times.  The pairs of a
  *    sample follow each other and share the same proximity of `from`.  The edges take their `samples`: `projective`
- *    and `mergeDuplicates` are ignored.  `distance` must be set.
+ *    and `mergeDuplicates` are ignored.  `distance` must be set, and the triangles
+ *    that touch must share their vertices (a warning tells of a mesh with vertices or triangles given twice).
  * Use a PointGeometry on the same positions as `from` to also test the nodes of an EdgeGeometry.
  *
  * Fast motions.  The detection above looks at the positions at the start of the step: an element that is farther than
@@ -163,6 +164,7 @@ protected:
     std::map<const BaseProximity*, type::Vec3> m_previousSurface;
     PairMatcher m_matcher;
     bool m_allPairsRefused = false;           ///< reported already
+    bool m_surfaceChecked = false;            ///< the mesh of `dest`, for allPairs
     std::set<const BaseElement*> m_detected;  ///< elements of `from` to which the last detection gave a pair
     bool m_hasFreeMotion = false;             ///< freePosition is computed before CollisionBeginEvent
 };

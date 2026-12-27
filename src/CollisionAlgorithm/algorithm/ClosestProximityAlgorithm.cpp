@@ -1,5 +1,6 @@
 #include <CollisionAlgorithm/algorithm/ClosestProximityAlgorithm.h>
 #include <CollisionAlgorithm/algorithm/SweptSphereAlgorithm.h>
+#include <CollisionAlgorithm/elements/TriangleElement.h>
 #include <CollisionAlgorithm/filters/DistanceFilter.h>
 #include <CollisionAlgorithm/operations/FindClosestProximity.h>
 #include <CollisionAlgorithm/operations/TimeOfImpact.h>
@@ -14,6 +15,9 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <set>
+#include <sstream>
+#include <string>
 #include <tuple>
 
 namespace sofa::collisionalgorithm {
@@ -179,6 +183,35 @@ void addAllPairs(const BaseProximity::SPtr& sample, const ClosestSearch& search,
     for (const Found& f : found) output.add(sample, f.proximity);
 }
 
+/// What prevents a force from adding up the triangles of `surface` without counting their common edges twice; empty if
+/// nothing does.
+std::string defectsForAllPairs(const BaseGeometry& surface) {
+    std::set<const BaseProximity*> vertices;
+    std::set<type::Vec3> positions;
+    std::set<std::array<const BaseProximity*, 3>> triangles;
+    unsigned repeated = 0, flat = 0;
+    for (auto it = surface.begin(); !it->end(); it++) {
+        const auto triangle = std::dynamic_pointer_cast<TriangleElement>(it->element());
+        if (triangle == nullptr) continue;
+        std::array<const BaseProximity*, 3> corners = {triangle->getP0().get(), triangle->getP1().get(),
+                                                       triangle->getP2().get()};
+        const type::Vec3 a = corners[0]->getPosition(), b = corners[1]->getPosition(), c = corners[2]->getPosition();
+        for (const BaseProximity* corner : corners)
+            if (vertices.insert(corner).second) positions.insert(corner->getPosition());
+        const double longest2 = std::max({(b - a).norm2(), (c - b).norm2(), (a - c).norm2()});
+        if (!(cross(b - a, c - a).norm() > 1.0e-6 * longest2)) flat++;
+        std::sort(corners.begin(), corners.end());
+        if (!triangles.insert(corners).second) repeated++;
+    }
+    std::stringstream defects;
+    if (vertices.size() > positions.size())
+        defects << " " << vertices.size() - positions.size()
+                << " vertices at the position of another one (merge them);";
+    if (repeated > 0) defects << " " << repeated << " triangles given twice;";
+    if (flat > 0) defects << " " << flat << " triangles whose vertices are on a line;";
+    return defects.str();
+}
+
 }  // namespace
 
 ClosestProximityAlgorithm::ClosestProximityAlgorithm()
@@ -333,6 +366,13 @@ void ClosestProximityAlgorithm::detect() {
     if (d_allPairs.getValue() && !allPairs && !m_allPairsRefused) {  // not in init: the filters may come later
         msg_error() << "allPairs needs a `distance`: only the closest pairs are given.  Reported once.";
         m_allPairsRefused = true;
+    }
+    if (allPairs && !m_surfaceChecked) {
+        m_surfaceChecked = true;
+        const std::string defects = defectsForAllPairs(*l_dest);
+        if (!defects.empty())
+            msg_warning() << "allPairs: the surface " << l_dest->getPathName() << " has" << defects
+                          << " the forces that add up the pairs are wrong there.";
     }
     // elements with a parameter along them: straight edges and Hermite curves
     const bool hermite = itFrom->getTypeInfo() == typeid(HermiteEdgeElement);

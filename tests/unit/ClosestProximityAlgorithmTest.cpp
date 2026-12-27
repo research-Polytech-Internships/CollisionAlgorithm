@@ -725,3 +725,34 @@ TEST_F(ClosestProximityAlgorithmTest, AllPairsWithoutADistanceIsRefused) {
     algorithm->doDetection();
     EXPECT_EQ(algorithm->d_output.getValue().size(), 1u);  // the closest one, as without the option
 }
+
+// The sum over the triangles needs to know which ones share an edge.
+TEST_F(ClosestProximityAlgorithmTest, AllPairsReportsAMeshWhoseTrianglesCannotBeAddedUp) {
+    const std::string options = "allPairs='true' distance='1'";
+    const auto detect = [&](const std::string& vertices, const std::string& triangles, const std::string& more) {
+        ClosestProximityAlgorithm* algorithm = loadScene(nearSurface("0.1 0 1", vertices, triangles, "", more));
+        ASSERT_NE(algorithm, nullptr);
+        algorithm->doDetection();
+        algorithm->doDetection();
+    };
+    {
+        EXPECT_MSG_NOEMIT(Warning, Error);
+        detect(GROOVE, FACES, options);
+        detect(GROOVE + "  0 -5 0  0 5 0", "0 2 1  4 5 3", "distance='1'");  // one pair: no sum
+    }
+    {
+        SCOPED_TRACE("vertices given twice");
+        EXPECT_MSG_EMIT(Warning);
+        detect(GROOVE + "  0 -5 0  0 5 0", "0 2 1  4 5 3", options);
+    }
+    {
+        SCOPED_TRACE("triangle given twice");
+        EXPECT_MSG_EMIT(Warning);
+        detect(GROOVE, FACES + "  1 0 2", options);
+    }
+    {
+        SCOPED_TRACE("vertices on a line");
+        EXPECT_MSG_EMIT(Warning);
+        detect(GROOVE + "  0 0 0", FACES + "  0 4 1", options);
+    }
+}
