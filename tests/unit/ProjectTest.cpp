@@ -9,6 +9,7 @@
 #include <CollisionAlgorithm/toolbox/TriangleToolBox.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace sofa::collisionalgorithm;
@@ -51,6 +52,27 @@ TEST(ProjectTest, TriangleProjectionIsClampedToTheTriangle) {
     EXPECT_NEAR(result.prox->getPosition()[2], 0.0, 1e-12);
     EXPECT_NEAR(result.distance, (P - result.prox->getPosition()).norm(), 1e-12);
     EXPECT_NEAR(result.distance, std::sqrt(4.5), 1e-12);
+}
+
+// Past an obtuse angle, a point is outside two edges at once and the closest one may be either.
+TEST(ProjectTest, TriangleProjectionIsTheClosestPointPastAnObtuseAngle) {
+    const sofa::type::Vec3 vertices[3] = {{0, 0, 0}, {1, 0, 0}, {-2, 1, 0}};
+    for (int shift = 0; shift < 3; shift++) {  // whatever the vertex where the angle is
+        const sofa::type::Vec3 a = vertices[shift], b = vertices[(shift + 1) % 3], c = vertices[(shift + 2) % 3];
+        const auto triangle = TriangleElement::create(fixedPoint(a[0], a[1], a[2]), fixedPoint(b[0], b[1], b[2]),
+                                                      fixedPoint(c[0], c[1], c[2]));
+        for (int i = 0; i < 400; i++) {
+            const sofa::type::Vec3 P(3 * std::sin(1.7 * i), 2 * std::cos(2.9 * i), 0.5 * std::sin(0.3 * i));
+            const Operations::Project::Result result = toolbox::TriangleToolBox::project(P, triangle);
+            double closest = 1e9;
+            const int n = 60;
+            for (int j = 0; j <= n; j++)
+                for (int k = 0; k <= n - j; k++)
+                    closest = std::min(closest, (a + (b - a) * (double(j) / n) + (c - a) * (double(k) / n) - P).norm());
+            EXPECT_LE(result.distance, closest + 1e-12) << P;
+            EXPECT_TRUE(result.prox->isNormalized());
+        }
+    }
 }
 
 TEST(ProjectTest, TetrahedronProjectionIsClampedToTheTetrahedron) {

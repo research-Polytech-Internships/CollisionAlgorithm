@@ -1,5 +1,6 @@
 #include <CollisionAlgorithm/algorithm/ClosestProximityAlgorithm.h>
 #include <CollisionAlgorithm/algorithm/SweptSphereAlgorithm.h>
+#include <CollisionAlgorithm/elements/TriangleElement.h>
 #include <CollisionAlgorithm/filters/DistanceFilter.h>
 #include <CollisionAlgorithm/operations/FindClosestProximity.h>
 #include <CollisionAlgorithm/operations/TimeOfImpact.h>
@@ -14,6 +15,10 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <set>
+#include <sstream>
+#include <string>
+#include <tuple>
 
 namespace sofa::collisionalgorithm {
 
@@ -149,6 +154,64 @@ void addClosestApproach(const BaseElement::SPtr& element, bool hermite, int iter
     if (pairClosest != nullptr) output.add(pairSample, pairClosest);
 }
 
+/// One pair of `sample` with each element of `dest` closer than the largest distance, the closest first.
+void addAllPairs(const BaseProximity::SPtr& sample, const ClosestSearch& search,
+                 ClosestProximityAlgorithm::AlgorithmOutput& output) {
+    const type::Vec3 p = sample->getPosition();
+    struct Found {
+        double distance;
+        type::Vec3 position, center;
+        BaseProximity::SPtr proximity;
+    };
+    std::vector<Found> found;
+    for (const BaseElement::SPtr& element :
+         Operations::TimeOfImpact::elementsAround(p, search.dest, search.maxDistance)) {
+        const BaseProximity::SPtr closest = search.projectOnDest(p, element).prox;
+        if (closest == nullptr) continue;
+        closest->normalize();
+        const type::Vec3 q = closest->getPosition();
+        const double d = (p - q).norm();
+        if (d >= search.maxDistance || !search.filter(sample, closest)) continue;
+        const type::BoundingBox box = element->getBoundingBox();
+        found.push_back({d, q, box.minBBox() + box.maxBBox(), closest});
+    }
+    // the elements come in the order of their addresses: those that share the closest point are told apart by their
+    // positions, so that the result does not change from one run to the next
+    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
+        return std::tie(a.distance, a.position, a.center) < std::tie(b.distance, b.position, b.center);
+    });
+    for (const Found& f : found) output.add(sample, f.proximity);
+}
+
+/// What prevents a force from adding up the triangles of `surface` without counting their common edges twice; empty if
+/// nothing does.
+std::string defectsForAllPairs(const BaseGeometry& surface) {
+    std::set<const BaseProximity*> vertices;
+    std::set<type::Vec3> positions;
+    std::set<std::array<const BaseProximity*, 3>> triangles;
+    unsigned repeated = 0, flat = 0;
+    for (auto it = surface.begin(); !it->end(); it++) {
+        const auto triangle = std::dynamic_pointer_cast<TriangleElement>(it->element());
+        if (triangle == nullptr) continue;
+        std::array<const BaseProximity*, 3> corners = {triangle->getP0().get(), triangle->getP1().get(),
+                                                       triangle->getP2().get()};
+        const type::Vec3 a = corners[0]->getPosition(), b = corners[1]->getPosition(), c = corners[2]->getPosition();
+        for (const BaseProximity* corner : corners)
+            if (vertices.insert(corner).second) positions.insert(corner->getPosition());
+        const double longest2 = std::max({(b - a).norm2(), (c - b).norm2(), (a - c).norm2()});
+        if (!(cross(b - a, c - a).norm() > 1.0e-6 * longest2)) flat++;
+        std::sort(corners.begin(), corners.end());
+        if (!triangles.insert(corners).second) repeated++;
+    }
+    std::stringstream defects;
+    if (vertices.size() > positions.size())
+        defects << " " << vertices.size() - positions.size()
+                << " vertices at the position of another one (merge them);";
+    if (repeated > 0) defects << " " << repeated << " triangles given twice;";
+    if (flat > 0) defects << " " << flat << " triangles whose vertices are on a line;";
+    return defects.str();
+}
+
 }  // namespace
 
 ClosestProximityAlgorithm::ClosestProximityAlgorithm()
@@ -163,6 +226,9 @@ ClosestProximityAlgorithm::ClosestProximityAlgorithm()
           "Golden-section refinements of the position of the closest approach along the edge (with 'projective').")),
       d_distance(initData(&d_distance, std::numeric_limits<SReal>::max(), "distance",
                           "Farthest distance between the two proximities of a pair.")),
+      d_allPairs(initData(&d_allPairs, false, "allPairs",
+                          "One pair per sample and per element of 'dest' within 'distance', not only with the closest "
+                          "element (for BarrierContactForceField).")),
       d_drawCollision(initData(&d_drawCollision, false, "drawcollision", "Draw the pairs.")),
       d_mergeDuplicates(initData(
           &d_mergeDuplicates, false, "mergeDuplicates",
@@ -225,6 +291,10 @@ void ClosestProximityAlgorithm::init() {
                        "false: it is ignored.";
 }
 
+bool ClosestProximityAlgorithm::givesAllPairs() const {
+    return d_allPairs.getValue() && getMaxDistance() < std::numeric_limits<SReal>::max();
+}
+
 double ClosestProximityAlgorithm::getMaxDistance() const {
     double maxDistance = d_distance.getValue();
     for (const auto& filter : m_filters) {
@@ -249,7 +319,7 @@ bool ClosestProximityAlgorithm::acceptAtAnyDistance(const BaseProximity::SPtr& f
 void ClosestProximityAlgorithm::doDetection() {
     detectSweptImpacts();
     detect();
-    if (d_mergeDuplicates.getValue()) mergeDuplicatePairs();
+    if (d_mergeDuplicates.getValue() && !givesAllPairs()) mergeDuplicatePairs();
     if (!d_ccdContacts.getValue()) updateMatching();  // otherwise once all the pairs of the step are known
 }
 
@@ -292,6 +362,18 @@ void ClosestProximityAlgorithm::detect() {
                                },
                                getMaxDistance()};
     const int samples = std::max(1, d_samples.getValue());
+    const bool allPairs = givesAllPairs();
+    if (d_allPairs.getValue() && !allPairs && !m_allPairsRefused) {  // not in init: the filters may come later
+        msg_error() << "allPairs needs a `distance`: only the closest pairs are given.  Reported once.";
+        m_allPairsRefused = true;
+    }
+    if (allPairs && !m_surfaceChecked) {
+        m_surfaceChecked = true;
+        const std::string defects = defectsForAllPairs(*l_dest);
+        if (!defects.empty())
+            msg_warning() << "allPairs: the surface " << l_dest->getPathName() << " has" << defects
+                          << " the forces that add up the pairs are wrong there.";
+    }
     // elements with a parameter along them: straight edges and Hermite curves
     const bool hermite = itFrom->getTypeInfo() == typeid(HermiteEdgeElement);
     const bool edges = hermite || itFrom->getTypeInfo() == typeid(EdgeElement);
@@ -301,7 +383,7 @@ void ClosestProximityAlgorithm::detect() {
         if (element == nullptr) continue;
 
         const unsigned before = output.size();
-        if (edges && d_projective.getValue()) {
+        if (edges && d_projective.getValue() && !allPairs) {
             addClosestApproach(element, hermite, d_projectiveIterations.getValue(), search, output);
         } else {
             const int count = edges ? samples : 1;
@@ -309,6 +391,10 @@ void ClosestProximityAlgorithm::detect() {
                 const BaseProximity::SPtr sample =
                     (count > 1) ? proximityAlong(element, (s + 0.5) / count, hermite) : createCenterProximity(element);
                 if (sample == nullptr) continue;
+                if (allPairs) {
+                    addAllPairs(sample, search, output);
+                    continue;
+                }
 
                 BaseProximity::SPtr closest;
                 const double d = search(sample, search.maxDistance, closest, search.filter);

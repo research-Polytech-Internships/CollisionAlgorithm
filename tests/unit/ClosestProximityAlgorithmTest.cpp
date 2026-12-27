@@ -1,4 +1,5 @@
 #include <CollisionAlgorithm/algorithm/ClosestProximityAlgorithm.h>
+#include <CollisionAlgorithm/operations/Project.h>
 #include <gtest/gtest.h>
 #include <sofa/core/ExecParams.h>
 #include <sofa/simulation/Node.h>
@@ -7,10 +8,12 @@
 #include <sofa/testing/BaseSimulationTest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using sofa::collisionalgorithm::ClosestProximityAlgorithm;
 using sofa::simulation::Node;
@@ -56,7 +59,12 @@ public:
     }
 
     ClosestProximityAlgorithm* load(const std::string& a, const std::string& b, const std::string& options) {
-        root = SceneLoaderXML::loadFromMemory("testscene", makeScene(a, b, options).c_str());
+        return loadScene(makeScene(a, b, options));
+    }
+
+    ClosestProximityAlgorithm* loadScene(const std::string& scene) {
+        doTearDown();
+        root = SceneLoaderXML::loadFromMemory("testscene", scene.c_str());
         if (!root) return nullptr;
         root->init(sofa::core::execparams::defaultInstance());
         return dynamic_cast<ClosestProximityAlgorithm*>(root->getObject("algorithm"));
@@ -603,4 +611,148 @@ TEST_F(ClosestProximityAlgorithmTest, ProjectiveGivesTheFiltersOnlyExistingProxi
     algorithm->addFilter(filter);
     algorithm->doDetection();
     EXPECT_EQ(algorithm->d_output.getValue().size(), 0u);
+}
+
+namespace {
+
+/// A point, or an edge of two points, near a surface given by its vertices and its triangles
+std::string nearSurface(const std::string& points, const std::string& vertices, const std::string& triangles,
+                        const std::string& broadPhase, const std::string& options) {
+    const bool edge = std::count(points.begin(), points.end(), ' ') > 2;
+    return "<Node name='root'><Node name='rod'>" +
+           (edge ? "<EdgeSetTopologyContainer name='topology' position='" + points + "' edges='0 1'/>"
+                 : std::string()) +
+           "<MechanicalObject name='state' template='Vec3d' position='" + points + "'/>" +
+           (edge ? "<EdgeGeometry name='geometry' mstate='@state' topology='@topology'/>"
+                 : "<PointGeometry name='geometry' mstate='@state'/>") +
+           "</Node><Node name='surface'><TriangleSetTopologyContainer name='topology' position='" + vertices +
+           "' triangles='" + triangles + "'/><MechanicalObject name='state' template='Vec3d' position='" + vertices +
+           "'/><TriangleGeometry name='geometry' mstate='@state' topology='@topology'/>" + broadPhase +
+           "</Node><ClosestProximityAlgorithm name='algorithm' from='@rod/geometry' dest='@surface/geometry' " +
+           options + "/></Node>";
+}
+
+/// Two faces that meet along the axis y in a groove, one twice as steep as the other
+const std::string GROOVE = "0 -5 0  0 5 0  5 0 5  -5 0 2.5", FACES = "0 2 1  0 1 3";
+
+double length(const sofa::collisionalgorithm::BaseProximity::SPtr& a,
+              const sofa::collisionalgorithm::BaseProximity::SPtr& b) {
+    return (a->getPosition() - b->getPosition()).norm();
+}
+
+}  // namespace
+
+TEST_F(ClosestProximityAlgorithmTest, AllPairsGivesBothFacesOfAGrooveTheClosestFirst) {
+    ClosestProximityAlgorithm* algorithm =
+        loadScene(nearSurface("0.1 0 1", GROOVE, FACES, "", "allPairs='true' distance='1'"));
+    ASSERT_NE(algorithm, nullptr);
+    algorithm->doDetection();
+
+    const auto& output = algorithm->d_output.getValue();
+    ASSERT_EQ(output.size(), 2u);
+    EXPECT_EQ(output[0].first, output[1].first);                                          // the same sample
+    EXPECT_NEAR(length(output[0].first, output[0].second), 0.9 / std::sqrt(2.0), 1e-12);  // plane z = x
+    EXPECT_NEAR(length(output[1].first, output[1].second), 2.1 / std::sqrt(5.0), 1e-12);  // plane z = -x / 2
+}
+
+TEST_F(ClosestProximityAlgorithmTest, AllPairsStopsAtTheDistance) {
+    ClosestProximityAlgorithm* algorithm =
+        loadScene(nearSurface("0.1 0 1", GROOVE, FACES, "", "allPairs='true' distance='0.7'"));
+    ASSERT_NE(algorithm, nullptr);
+    algorithm->doDetection();
+    ASSERT_EQ(algorithm->d_output.getValue().size(), 1u);
+}
+
+TEST_F(ClosestProximityAlgorithmTest, AllPairsTakesTheSamplesOfAnEdge) {
+    ClosestProximityAlgorithm* algorithm =
+        loadScene(nearSurface("0.1 -1 1  0.1 1 1", GROOVE, FACES, "", "allPairs='true' distance='1' samples='2'"));
+    ASSERT_NE(algorithm, nullptr);
+    algorithm->doDetection();
+
+    const auto& output = algorithm->d_output.getValue();
+    ASSERT_EQ(output.size(), 4u);
+    EXPECT_EQ(output[0].first, output[1].first);
+    EXPECT_NE(output[1].first, output[2].first);
+    EXPECT_EQ(output[2].first, output[3].first);
+    EXPECT_NEAR(output[0].first->getPosition()[1], -0.5, 1e-12);
+    EXPECT_NEAR(output[2].first->getPosition()[1], 0.5, 1e-12);
+}
+
+// Whatever the broad phase, the pairs are those of a loop over every triangle.
+TEST_F(ClosestProximityAlgorithmTest, AllPairsMatchesAnExhaustiveSearch) {
+    const int n = 12;
+    std::stringstream vertices, triangles;
+    for (int i = 0; i <= n; i++)
+        for (int j = 0; j <= n; j++) vertices << i << " " << j << " " << std::sin(1.3 * i) * std::cos(0.9 * j) << "  ";
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < n; j++) {
+            const int a = i * (n + 1) + j, b = a + n + 1;
+            triangles << a << " " << b << " " << a + 1 << "  " << b << " " << b + 1 << " " << a + 1 << "  ";
+        }
+    const double distance = 1.5;
+    for (const std::string broadPhase : {"", "<AABBBroadPhase nbox='5 5 5'/>", "<BVHBroadPhase/>"}) {
+        std::size_t total = 0;
+        for (int k = 0; k < 40; k++) {
+            std::stringstream point;
+            point << 6 + 7 * std::sin(1.0 + 2.1 * k) << " " << 6 + 7 * std::cos(0.4 * k) << " " << 1.8 * std::sin(k);
+            ClosestProximityAlgorithm* algorithm = loadScene(nearSurface(point.str(), vertices.str(), triangles.str(),
+                                                                         broadPhase, "allPairs='true' distance='1.5'"));
+            ASSERT_NE(algorithm, nullptr);
+            algorithm->doDetection();
+
+            std::vector<double> expected, found;
+            const auto project = sofa::collisionalgorithm::Operations::Project::Operation::get(algorithm->l_dest);
+            const sofa::type::Vec3 p = algorithm->l_from->getPosition(0);
+            for (auto it = algorithm->l_dest->begin(); !it->end(); it++) {
+                const double d = (project(p, it->element()).prox->getPosition() - p).norm();
+                if (d < distance) expected.push_back(d);
+            }
+            std::sort(expected.begin(), expected.end());
+            const auto& output = algorithm->d_output.getValue();
+            for (unsigned i = 0; i < output.size(); i++) found.push_back(length(output[i].first, output[i].second));
+            ASSERT_EQ(found.size(), expected.size()) << broadPhase << " point " << k;
+            for (std::size_t i = 0; i < found.size(); i++) EXPECT_NEAR(found[i], expected[i], 1e-12);
+            total += found.size();
+        }
+        EXPECT_GT(total, 200u);  // otherwise the comparison says nothing
+    }
+}
+
+TEST_F(ClosestProximityAlgorithmTest, AllPairsWithoutADistanceIsRefused) {
+    EXPECT_MSG_EMIT(Error);
+    ClosestProximityAlgorithm* algorithm = loadScene(nearSurface("0.1 0 1", GROOVE, FACES, "", "allPairs='true'"));
+    ASSERT_NE(algorithm, nullptr);
+    algorithm->doDetection();
+    EXPECT_EQ(algorithm->d_output.getValue().size(), 1u);  // the closest one, as without the option
+}
+
+// The sum over the triangles needs to know which ones share an edge.
+TEST_F(ClosestProximityAlgorithmTest, AllPairsReportsAMeshWhoseTrianglesCannotBeAddedUp) {
+    const std::string options = "allPairs='true' distance='1'";
+    const auto detect = [&](const std::string& vertices, const std::string& triangles, const std::string& more) {
+        ClosestProximityAlgorithm* algorithm = loadScene(nearSurface("0.1 0 1", vertices, triangles, "", more));
+        ASSERT_NE(algorithm, nullptr);
+        algorithm->doDetection();
+        algorithm->doDetection();
+    };
+    {
+        EXPECT_MSG_NOEMIT(Warning, Error);
+        detect(GROOVE, FACES, options);
+        detect(GROOVE + "  0 -5 0  0 5 0", "0 2 1  4 5 3", "distance='1'");  // one pair: no sum
+    }
+    {
+        SCOPED_TRACE("vertices given twice");
+        EXPECT_MSG_EMIT(Warning);
+        detect(GROOVE + "  0 -5 0  0 5 0", "0 2 1  4 5 3", options);
+    }
+    {
+        SCOPED_TRACE("triangle given twice");
+        EXPECT_MSG_EMIT(Warning);
+        detect(GROOVE, FACES + "  1 0 2", options);
+    }
+    {
+        SCOPED_TRACE("vertices on a line");
+        EXPECT_MSG_EMIT(Warning);
+        detect(GROOVE + "  0 0 0", FACES + "  0 4 1", options);
+    }
 }

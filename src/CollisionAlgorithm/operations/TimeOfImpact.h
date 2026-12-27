@@ -8,6 +8,7 @@
 
 #include <array>
 #include <functional>
+#include <set>
 #include <vector>
 
 namespace sofa::collisionalgorithm::Operations::TimeOfImpact {
@@ -94,6 +95,11 @@ SOFA_COLLISIONALGORITHM_API FirstImpact findFirstImpactPolyline(const std::vecto
                                                                 BaseGeometry* surface, double minDistance = 0.0,
                                                                 double relativeTolerance = 0.1,
                                                                 const SurfaceMotion& surfaceMotion = SurfaceMotion());
+
+/// Elements of `surface` whose bounding box comes within `distance` of P along each axis: all those within that
+/// distance, and a few others. In a set ordered by addresses, which changes from one run to the next.
+SOFA_COLLISIONALGORITHM_API std::set<BaseElement::SPtr> elementsAround(const type::Vec3& P, BaseGeometry* surface,
+                                                                       double distance);
 
 /// Proximities that describe an element along its length, for the sweeps: the vertices of a point or of an edge, 9
 /// samples of a Hermite curve. Empty for any other element.
