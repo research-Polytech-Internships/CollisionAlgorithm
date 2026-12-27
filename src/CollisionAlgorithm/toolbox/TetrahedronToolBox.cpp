@@ -4,6 +4,8 @@
 #include <CollisionAlgorithm/proximity/TetrahedronProximity.h>
 #include <CollisionAlgorithm/toolbox/TetrahedronToolBox.h>
 
+#include <limits>
+
 namespace sofa::collisionalgorithm::toolbox {
 
 Operations::CreateCenterProximity::Result TetrahedronToolBox::createCenterProximity(
@@ -68,45 +70,32 @@ bool TetrahedronToolBox::isInTetra(const type::Vec3d& P, const TetrahedronElemen
 
 void TetrahedronToolBox::normalize(const type::Vec3d& P0, const type::Vec3d& P1, const type::Vec3d& P2,
                                    const type::Vec3d& P3, double& f0, double& f1, double& f2, double& f3) {
-    if (f0 < 0) {
-        type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2) + (P3 * f3);
-
+    // The closest point is on a face that has P on its outer side.  Near an edge or a vertex there are two or three of
+    // them, and any may be the one.
+    const type::Vec3d vertices[4] = {P0, P1, P2, P3};
+    const double f[4] = {f0, f1, f2, f3};
+    const type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2) + (P3 * f3);
+    double closest = std::numeric_limits<double>::max();
+    for (unsigned i = 0; i < 4; i++) {
+        if (!(f[i] < 0)) continue;
+        const unsigned a = i == 0 ? 1 : 0, b = i <= 1 ? 2 : 1, c = i == 3 ? 2 : 3;  // the face opposite to the vertex i
         TriangleElement::TriangleInfo tinfo;
-        tinfo.update(P1, P2, P3);
-        toolbox::TriangleToolBox::projectOnTriangle(P, tinfo, f1, f2, f3);
-
-        f0 = 0;
-        toolbox::TriangleToolBox::normalize(P1, P2, P3, f1, f2, f3);
-    } else if (f1 < 0) {
-        type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2) + (P3 * f3);
-
-        TriangleElement::TriangleInfo tinfo;
-        tinfo.update(P0, P2, P3);
-
-        toolbox::TriangleToolBox::projectOnTriangle(P, tinfo, f0, f2, f3);
-
-        f1 = 0;
-        toolbox::TriangleToolBox::normalize(P0, P2, P3, f0, f2, f3);
-    } else if (f2 < 0) {
-        type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2) + (P3 * f3);
-
-        TriangleElement::TriangleInfo tinfo;
-        tinfo.update(P0, P1, P3);
-
-        toolbox::TriangleToolBox::projectOnTriangle(P, tinfo, f0, f1, f3);
-
-        f2 = 0;
-        toolbox::TriangleToolBox::normalize(P0, P1, P3, f0, f1, f3);
-    } else if (f3 < 0) {
-        type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2) + (P3 * f3);
-
-        TriangleElement::TriangleInfo tinfo;
-        tinfo.update(P0, P1, P2);
-
-        toolbox::TriangleToolBox::projectOnTriangle(P, tinfo, f0, f1, f2);
-
-        f3 = 0;
-        toolbox::TriangleToolBox::normalize(P0, P1, P2, f0, f1, f2);
+        tinfo.update(vertices[a], vertices[b], vertices[c]);
+        double fa, fb, fc;
+        toolbox::TriangleToolBox::projectOnTriangle(P, tinfo, fa, fb, fc);
+        toolbox::TriangleToolBox::normalize(vertices[a], vertices[b], vertices[c], fa, fb, fc);
+        const double distance = (vertices[a] * fa + vertices[b] * fb + vertices[c] * fc - P).norm2();
+        if (!(distance < closest)) continue;
+        closest = distance;
+        double result[4];
+        result[i] = 0;
+        result[a] = fa;
+        result[b] = fb;
+        result[c] = fc;
+        f0 = result[0];
+        f1 = result[1];
+        f2 = result[2];
+        f3 = result[3];
     }
 }
 
