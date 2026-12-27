@@ -21,6 +21,7 @@ set(UNIT_TEST_SOURCES
     TimeOfImpactOperationTest.cpp
     AxialFilterTest.cpp
     SafeStepTest.cpp
+    InsertionAlgorithmTest.cpp
 )
 
 foreach(test_file ${UNIT_TEST_SOURCES})
