@@ -29,6 +29,13 @@ namespace sofa::collisionalgorithm {
  *    to the surface: the distance to `dest` is evaluated at both ends and in the middle, then refined by
  *    `projectiveIterations` golden-section steps in the best bracket (a few closest-proximity queries per edge that is
  *    within reach, a single one for the others).
+ *  - with `allPairs`, every sample gives one pair with each element of `dest` within `distance`, the closest first, and
+ *    not only with the closest element.  A point in a concave corner is then held by both faces: with one pair, the
+ *    direction of the contact jumps from one face to the other, and an iteration that detects again at every position
+ *    does not converge.  It is made for the forces that know how to add up the elements that share an edge
+ *    (BarrierContactForceField of ConstraintGeometry); a constraint would count them several times.  The pairs of a
+ *    sample follow each other and share the same proximity of `from`.  The edges take their `samples`: `projective`
+ *    and `mergeDuplicates` are ignored.  `distance` must be set.
  * Use a PointGeometry on the same positions as `from` to also test the nodes of an EdgeGeometry.
  *
  * Fast motions.  The detection above looks at the positions at the start of the step: an element that is farther than
@@ -60,6 +67,7 @@ public:
     Data<bool> d_projective;
     Data<int> d_projectiveIterations;
     Data<SReal> d_distance;
+    Data<bool> d_allPairs;
     Data<bool> d_drawCollision;
     /// Keep one pair of several that have the same point on both sides (two edges of the rod keep the same node, facing
     /// the same point of the surface).  The pair with the smallest distance is kept.  Off by default.
@@ -128,6 +136,8 @@ public:
 
 protected:
     void detect();
+    /// `allPairs` is set, and `distance` makes it usable
+    bool givesAllPairs() const;
     void mergeDuplicatePairs();
     void updateMatching();
     void detectSweptImpacts();
@@ -152,6 +162,7 @@ protected:
     /// vertices of `dest` at the previous detection (with ccd)
     std::map<const BaseProximity*, type::Vec3> m_previousSurface;
     PairMatcher m_matcher;
+    bool m_allPairsRefused = false;           ///< reported already
     std::set<const BaseElement*> m_detected;  ///< elements of `from` to which the last detection gave a pair
     bool m_hasFreeMotion = false;             ///< freePosition is computed before CollisionBeginEvent
 };
