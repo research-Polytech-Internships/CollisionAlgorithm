@@ -2,6 +2,8 @@
 #include <CollisionAlgorithm/toolbox/EdgeToolBox.h>
 #include <CollisionAlgorithm/toolbox/TriangleToolBox.h>
 
+#include <limits>
+
 namespace sofa::collisionalgorithm::toolbox {
 
 Operations::CreateCenterProximity::Result TriangleToolBox::createCenterProximity(const TriangleElement::SPtr& tri) {
@@ -62,25 +64,28 @@ bool TriangleToolBox::isInTriangle(const type::Vec3d& P, const TriangleElement::
 
 void TriangleToolBox::normalize(const type::Vec3d& P0, const type::Vec3d& P1, const type::Vec3d& P2, double& f0,
                                 double& f1, double& f2) {
-    if (f0 < 0) {
-        type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2);
-
-        toolbox::EdgeToolBox::projectOnEdge(P, P1, P2, f1, f2);
-
-        f0 = 0;
-        toolbox::EdgeToolBox::normalize(P1, P2, f1, f2);
-    } else if (f1 < 0) {
-        type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2);
-
-        toolbox::EdgeToolBox::projectOnEdge(P, P0, P2, f0, f2);
-        f1 = 0;
-        toolbox::EdgeToolBox::normalize(P0, P2, f0, f2);
-    } else if (f2 < 0) {
-        type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2);
-
-        toolbox::EdgeToolBox::projectOnEdge(P, P0, P1, f0, f1);
-        f2 = 0;
-        toolbox::EdgeToolBox::normalize(P0, P1, f0, f1);
+    // The closest point is on an edge that has P on its outer side.  Past an obtuse angle there are two of them, and
+    // either may be the one.
+    const type::Vec3d vertices[3] = {P0, P1, P2};
+    const double f[3] = {f0, f1, f2};
+    const type::Vec3 P = (P0 * f0) + (P1 * f1) + (P2 * f2);
+    double closest = std::numeric_limits<double>::max();
+    for (unsigned i = 0; i < 3; i++) {
+        if (!(f[i] < 0)) continue;
+        const unsigned a = i == 0 ? 1 : 0, b = i == 2 ? 1 : 2;  // the edge opposite to the vertex i
+        double fa, fb;
+        toolbox::EdgeToolBox::projectOnEdge(P, vertices[a], vertices[b], fa, fb);
+        toolbox::EdgeToolBox::normalize(vertices[a], vertices[b], fa, fb);
+        const double distance = (vertices[a] * fa + vertices[b] * fb - P).norm2();
+        if (!(distance < closest)) continue;
+        closest = distance;
+        double result[3];
+        result[i] = 0;
+        result[a] = fa;
+        result[b] = fb;
+        f0 = result[0];
+        f1 = result[1];
+        f2 = result[2];
     }
 }
 
