@@ -147,7 +147,7 @@ components are **off by default**.
 
 | Component | Purpose |
 |---|---|
-| `ClosestProximityAlgorithm` | closest pairs of a rod (points, edges or Hermite curves) against a surface or a curve; options `matchPairs` (stable pair identity), `mergeDuplicates`, `ccd` (report swept impacts), `ccdContacts` (add contacts found by a swept test), `projectiveIterations` |
+| `ClosestProximityAlgorithm` | closest pairs of a rod (points, edges or Hermite curves) against a surface or a curve; options `matchPairs` (stable pair identity), `mergeDuplicates`, `ccd` (report swept impacts), `ccdContacts` (add contacts found by a swept test), `projectiveIterations`, `allPairs` (every close triangle, for the barrier of ConstraintGeometry) |
 | `BVHBroadPhase` | tree of bounding boxes that follows a surface that moves; the closest point and the swept tests are the same as without a broad phase, filters included |
 | `HermiteEdgeGeometry` and `HermiteEdgeProximity` (on `Rigid3d` frames) | cubic curve between two frames, exact Jacobian |
 | `toolbox/ProximityKey.h` | identity of a pair from one step to the next (`PairMatcher`) |
