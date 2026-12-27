@@ -62,10 +62,10 @@ void TetrahedronToolBox::computeTetraBaryCoords(const type::Vec3d& P, const Tetr
 bool TetrahedronToolBox::isInTetra(const type::Vec3d& P, const TetrahedronElement::TetraInfo& tinfo, double& fact_u,
                                    double& fact_v, double& fact_w, double& fact_x) {
     computeTetraBaryCoords(P, tinfo, fact_u, fact_v, fact_w, fact_x);
-    if ((fact_u < 0 || fact_u > 1) || (fact_v < 0 || fact_v > 1) || (fact_w < 0 || fact_w > 1) ||
-        (fact_x < 0 || fact_x > 1))
-        return false;
-    return true;
+    if (tinfo.V0 == 0.0) return false;
+    // The rounding can put a point of a face, an edge or a vertex slightly out of all the tetrahedra that share it.
+    constexpr double tolerance = 1.0e-9;
+    return fact_u >= -tolerance && fact_v >= -tolerance && fact_w >= -tolerance && fact_x >= -tolerance;
 }
 
 void TetrahedronToolBox::normalize(const type::Vec3d& P0, const type::Vec3d& P1, const type::Vec3d& P2,

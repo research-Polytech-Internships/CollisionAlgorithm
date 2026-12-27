@@ -24,6 +24,7 @@ public:
     static void computeTetraBaryCoords(const type::Vec3d& P, const TetrahedronElement::TetraInfo& tinfo, double& fact_u,
                                        double& fact_v, double& fact_w, double& fact_x);
 
+    /// Whether P is in the tetrahedron or on its boundary, up to the rounding; false if the tetrahedron is flat.
     static bool isInTetra(const type::Vec3d& P, const TetrahedronElement::TetraInfo& tinfo, double& fact_u,
                           double& fact_v, double& fact_w, double& fact_x);
 

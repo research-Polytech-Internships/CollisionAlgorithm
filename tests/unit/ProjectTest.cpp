@@ -124,6 +124,36 @@ TEST(ProjectTest, TetrahedronProjectionIsTheClosestPointWhateverTheFacesAround) 
     }
 }
 
+TEST(ProjectTest, ATetrahedronContainsItsFacesEdgesAndVertices) {
+    for (const double scale : {1e-3, 1.0, 100.0}) {
+        const sofa::type::Vec3 origin(3.7 * scale, -2.1 * scale, 5.3 * scale);  // the rounding grows with the positions
+        const sofa::type::Vec3 v[4] = {origin, origin + sofa::type::Vec3(1, 0.13, 0.1) * scale,
+                                       origin + sofa::type::Vec3(-0.8, 0.6, 0.07) * scale,
+                                       origin + sofa::type::Vec3(-0.7, -0.6, 0.9) * scale};
+        BaseProximity::SPtr points[4];
+        for (int i = 0; i < 4; i++) points[i] = fixedPoint(v[i][0], v[i][1], v[i][2]);
+        const auto tetrahedron = TetrahedronElement::create(points[0], points[1], points[2], points[3]);
+        const sofa::type::Vec3 center = (v[0] + v[1] + v[2] + v[3]) / 4;
+        const int n = 20;
+        for (int a = 0; a <= n; a++)
+            for (int b = 0; b <= n - a; b++)
+                for (int c = 0; c <= n - a - b; c++) {
+                    const int d = n - a - b - c;
+                    const sofa::type::Vec3 P = (v[0] * a + v[1] * b + v[2] * c + v[3] * d) / double(n);
+                    EXPECT_TRUE(toolbox::TetrahedronToolBox::containsPoint(P, tetrahedron)) << P;
+                    if (a == 0 || b == 0 || c == 0 || d == 0)  // on the boundary: just out of it
+                        EXPECT_FALSE(toolbox::TetrahedronToolBox::containsPoint(P + (P - center) * 1e-6, tetrahedron))
+                            << P;
+                }
+    }
+}
+
+TEST(ProjectTest, AFlatTetrahedronContainsNothing) {
+    const auto tetrahedron =
+        TetrahedronElement::create(fixedPoint(0, 0, 0), fixedPoint(1, 0, 0), fixedPoint(0, 1, 0), fixedPoint(1, 1, 0));
+    EXPECT_FALSE(toolbox::TetrahedronToolBox::containsPoint(sofa::type::Vec3(5, 5, 5), tetrahedron));
+}
+
 TEST(ProjectTest, PointProjectionKeepsTheDistanceConsistent) {
     const auto point = PointElement::create(fixedPoint(1, 2, 3));
     const sofa::type::Vec3 P(1, 2, 5);
