@@ -96,6 +96,11 @@ jobs:
         with:
           path: ${{ env.WORKSPACE_SRC_PATH }}        
 
+      - name: Show the errors of the Microsoft compiler as annotations
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "::add-matcher::src/.github/msvc-matcher.json"
+
       ################   Build and install current plugin   ##############
       - name: Build and install CollisionAlgorithm
         id: build-install
@@ -132,9 +137,11 @@ jobs:
           fi
 
       - name: Checkout ConstraintGeometry
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
         with:
-          repository: InfinyTech3D/ConstraintGeometry
+          # The examples use both plugins: dev goes with dev, everything else with master
+          repository: research-Polytech-Internships/ConstraintGeometry
+          ref: ${{ (github.base_ref || github.ref_name) == 'dev' && 'dev' || 'master' }}
           path: downstream/ConstraintGeometry
 
       - name: Build ConstraintGeometry
@@ -149,7 +156,8 @@ jobs:
                   -DCMAKE_PREFIX_PATH=$SOFA_ROOT/lib/cmake;%WORKSPACE_INSTALL_PATH%/lib/cmake \
                   -DCMAKE_BUILD_TYPE=Release \
                   -DCMAKE_INSTALL_PREFIX=%GITHUB_WORKSPACE%/downstream/ConstraintGeometry/install \
-                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=%WORKSPACE_BUILD_PATH% \
+                  -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=%WORKSPACE_BUILD_PATH%/bin \
+                  -DSOFA_BUILD_TESTS=OFF \
                   .. \
               && ninja install"
           else
@@ -160,6 +168,7 @@ jobs:
               -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/downstream/ConstraintGeometry/install \
               -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$WORKSPACE_BUILD_PATH/lib" \
+              -DSOFA_BUILD_TESTS=OFF \
               ..
             ninja install
           fi
@@ -204,6 +213,24 @@ jobs:
           python_exe: ${{ steps.sofa.outputs.python_exe }}
           output_dir: ${{ github.workspace }}/tests-results_dir
           nb_parallel_threads: '4'
+
+      - name: Show the failed tests as annotations
+        if: failure() && steps.tests.outcome == 'failure'
+        shell: bash
+        # Annotations can be read on the page of the run without signing in, unlike the logs
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/tests-results_dir/*-tests_{errors,crashes,failures})
+          if [[ ${#reports[@]} -eq 0 ]]; then
+            echo "::error title=tests::No report of a failed test: the test step itself stopped"
+          fi
+          for report in "${reports[@]}"; do
+            text="$(head -c 6000 "$report")"
+            text="${text//'%'/%25}"
+            text="${text//$'\r'/}"
+            text="${text//$'\n'/%0A}"
+            echo "::error title=$(basename "$report")::$text"
+          done
 
   ###################   Create plugin artifacts   ##############
   deploy:
