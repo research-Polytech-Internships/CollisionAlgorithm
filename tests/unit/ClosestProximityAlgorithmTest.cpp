@@ -873,3 +873,17 @@ TEST_F(ClosestProximityAlgorithmTest, WholeEdgesIsRefusedWithoutAllPairsOrEdges)
         for (const auto& pair : algorithm->d_output.getValue()) EXPECT_FALSE(onEdge(pair.second));
     }
 }
+
+TEST_F(ClosestProximityAlgorithmTest, WholeEdgesFollowsTheFilters) {
+    ClosestProximityAlgorithm* algorithm = loadScene(nearSurface(
+        "-1 0.3 0.2  1.5 0.3 0.2", RIDGE, FACES, "", "allPairs='true' wholeEdges='true' samples='0' distance='0.5'"));
+    ASSERT_NE(algorithm, nullptr);
+    const auto filter = sofa::core::objectmodel::New<MinAbscissaFilter>();
+    algorithm->addFilter(filter);
+    filter->minX = -0.1;
+    algorithm->doDetection();
+    EXPECT_EQ(algorithm->d_output.getValue().size(), 1u);
+    filter->minX = 0.1;
+    algorithm->doDetection();
+    EXPECT_EQ(algorithm->d_output.getValue().size(), 0u);
+}
