@@ -291,7 +291,9 @@ struct SweptRandom {
         return std::uniform_real_distribution<double>(a, b)(generator);
     }
     Vec3 vector(double h) {
-        return Vec3(value(-h, h), value(-h, h), value(-h, h));
+        // drawn one by one: the order of evaluation of the arguments of a call depends on the compiler
+        const double z = value(-h, h), y = value(-h, h), x = value(-h, h);
+        return Vec3(x, y, z);
     }
     swept::Segment segment() {
         const Vec3 a = vector(5), chord = vector(5) + Vec3(8, 0, 0);
@@ -317,11 +319,19 @@ TEST(SweptSphere, pointAndTriangleGapsMatchBruteForce) {
             const Vec3 x = s.position(u), w = swept::closestBarycentric(x, p, q, r);
             return (x - p * w[0] - q * w[1] - r * w[2]).norm() - s.radius(u);
         };
+        // The value found is that of the function at the point given, hence not below the minimum; the sampling cannot
+        // do better.  It may do worse, at a sharp minimum (the axis crosses the triangle).
         double point = 1e30, triangle = 1e30;
-        for (const auto& m : swept::segmentPoint(s, p)) point = std::min(point, m.value);
-        for (const auto& m : swept::segmentTriangle(s, p, q, r)) triangle = std::min(triangle, m.value);
-        worstPoint = std::max(worstPoint, std::abs(point - bruteMinimum(toPoint, 200000)));
-        worstTriangle = std::max(worstTriangle, std::abs(triangle - bruteMinimum(toTriangle, 200000)));
+        for (const auto& m : swept::segmentPoint(s, p)) {
+            point = std::min(point, m.value);
+            EXPECT_NEAR(m.value, toPoint(m.u), 1e-12);
+        }
+        for (const auto& m : swept::segmentTriangle(s, p, q, r)) {
+            triangle = std::min(triangle, m.value);
+            EXPECT_NEAR(m.value, toTriangle(m.u), 1e-12);
+        }
+        worstPoint = std::max(worstPoint, point - bruteMinimum(toPoint, 200000));
+        worstTriangle = std::max(worstTriangle, triangle - bruteMinimum(toTriangle, 200000));
     }
     std::cout << "worst error: point " << worstPoint << ", triangle " << worstTriangle << std::endl;
     EXPECT_LT(worstPoint, 1e-6);

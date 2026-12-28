@@ -123,7 +123,10 @@ public:
     }
 };
 
-TEST_F(TimeOfImpactBroadPhaseTest, SweptBoxesGiveTheSameFirstImpactAsExhaustiveSearch) {
+// The time of the exhaustive search with the same tolerance is not the reference: it also counts triangles that the
+// edge only brushes past (within the tolerance), and that the swept boxes rightly leave out.  The time found is between
+// that one and the true impact, given by an exhaustive search with a tiny tolerance.
+TEST_F(TimeOfImpactBroadPhaseTest, SweptBoxesGiveAFirstImpactNoLaterThanTheTrueOne) {
     const int n = 30;  // 1800 triangles
     for (int method : {0, 2}) {
         auto root = SceneLoaderXML::loadFromMemory("scene", gridScene(n, method).c_str());
@@ -137,15 +140,20 @@ TEST_F(TimeOfImpactBroadPhaseTest, SweptBoxesGiveTheSameFirstImpactAsExhaustiveS
 
         std::mt19937 gen(7);
         auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(gen); };
-        int hits = 0, missed = 0, different = 0;
+        int hits = 0, missed = 0, late = 0, early = 0, brushed = 0;
         double candidates = 0;
         const int N = 300;
         std::chrono::duration<double, std::milli> tBroad{0}, tAll{0};
         for (int s = 0; s < N; s++) {
-            const sofa::type::Vec3 p(u(2, n - 2), u(2, n - 2), u(0.2, 1.5));
-            const sofa::type::Vec3 q = p + sofa::type::Vec3(u(-1, 1), u(-1, 1), u(-0.3, 0.3));
-            const sofa::type::Vec3 dp(u(-0.5, 0.5), u(-0.5, 0.5), u(-2.5, 0.2));
-            const sofa::type::Vec3 dq(u(-0.5, 0.5), u(-0.5, 0.5), u(-2.5, 0.2));
+            // drawn one by one: the order of evaluation of the arguments of a call depends on the compiler
+            const auto draw = [&](double x0, double x1, double z0, double z1) {
+                const double z = u(z0, z1), y = u(x0, x1), x = u(x0, x1);
+                return sofa::type::Vec3(x, y, z);
+            };
+            const sofa::type::Vec3 p = draw(2, n - 2, 0.2, 1.5);
+            const sofa::type::Vec3 q = p + draw(-1, 1, -0.3, 0.3);
+            const sofa::type::Vec3 dp = draw(-0.5, 0.5, -2.5, 0.2);
+            const sofa::type::Vec3 dq = draw(-0.5, 0.5, -2.5, 0.2);
             auto edge =
                 EdgeElement::create(std::static_pointer_cast<BaseProximity>(std::make_shared<FixedProximity>(p)),
                                     std::static_pointer_cast<BaseProximity>(std::make_shared<FixedProximity>(q)));
@@ -168,19 +176,30 @@ TEST_F(TimeOfImpactBroadPhaseTest, SweptBoxesGiveTheSameFirstImpactAsExhaustiveS
             auto t2 = std::chrono::steady_clock::now();
             tBroad += t1 - t0;
             tAll += t2 - t1;
+            bool trueHit = false;
+            double tTrue = 1.0;
+            for (const auto& e : all) {
+                const auto r = Operations::TimeOfImpact::Operation::get(e)(edge, d, still, minD, 1e-6, e);
+                if (r.hit) tTrue = std::min(tTrue, r.t);
+                trueHit = trueHit || r.hit;
+            }
             candidates += fast.candidates;
-            if (hit) hits++;
-            if (hit && !fast.hit)
-                missed++;  // false negative of the broad phase
-            else if (hit && std::abs(fast.t - tBest) > 1e-12)
-                different++;  // other time
+            if (trueHit) hits++;
+            if (trueHit && !fast.hit) missed++;  // false negative of the broad phase
+            if (trueHit && fast.hit && fast.t > tTrue + 1e-12) late++;
+            if (fast.hit && (!hit || fast.t < tBest - 1e-12)) early++;
+            if (hit && (!fast.hit || fast.t > tBest + 1e-12)) brushed++;
         }
         std::printf(
-            "[ info ] method %d: %d configurations, %d impacts, %d missed, %d with another time; %.0f candidates "
+            "[ info ] method %d: %d configurations, %d impacts, %d missed, %d late, %d early, %d brushed past; "
+            "%.0f candidates "
             "of %zu elements on average; %.3f ms per query with the broad phase, %.3f ms exhaustive\n",
-            method, N, hits, missed, different, candidates / N, all.size(), tBroad.count() / N, tAll.count() / N);
+            method, N, hits, missed, late, early, brushed, candidates / N, all.size(), tBroad.count() / N,
+            tAll.count() / N);
         EXPECT_EQ(missed, 0);
-        EXPECT_EQ(different, 0);
+        EXPECT_EQ(late, 0);
+        EXPECT_EQ(early, 0);
+        EXPECT_GT(brushed, 0);
         EXPECT_GT(hits, 30);
         sofa::simulation::node::unload(root);
     }
