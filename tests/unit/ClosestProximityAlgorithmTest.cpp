@@ -756,3 +756,134 @@ TEST_F(ClosestProximityAlgorithmTest, AllPairsReportsAMeshWhoseTrianglesCannotBe
         detect(GROOVE + "  0 0 0", FACES + "  0 4 1", options);
     }
 }
+
+namespace {
+
+/// The two faces of GROOVE upside down: a ridge along the axis y, at the height 0
+const std::string RIDGE = "0 -5 0  0 5 0  5 0 -5  -5 0 -2.5";
+
+bool onEdge(const sofa::collisionalgorithm::BaseProximity::SPtr& p) {
+    return p->getProximityType() == sofa::collisionalgorithm::ProximityType::Edge;
+}
+
+}  // namespace
+
+// Both ends are far from the faces, and the samples too: the ridge is between them.
+TEST_F(ClosestProximityAlgorithmTest, WholeEdgesGivesTheRidgeThatAnEdgeCrossesOnce) {
+    const std::string rod = "-1 0.3 0.2  1.5 0.3 0.2";
+    ClosestProximityAlgorithm* algorithm =
+        loadScene(nearSurface(rod, RIDGE, FACES, "", "allPairs='true' wholeEdges='true' samples='0' distance='0.5'"));
+    ASSERT_NE(algorithm, nullptr);
+    algorithm->doDetection();
+
+    const auto& output = algorithm->d_output.getValue();
+    ASSERT_EQ(output.size(), 1u);
+    EXPECT_TRUE(onEdge(output[0].first) && onEdge(output[0].second));
+    EXPECT_NEAR((output[0].first->getPosition() - sofa::type::Vec3(0, 0.3, 0.2)).norm(), 0.0, 1e-12);
+    EXPECT_NEAR((output[0].second->getPosition() - sofa::type::Vec3(0, 0.3, 0)).norm(), 0.0, 1e-12);
+}
+
+TEST_F(ClosestProximityAlgorithmTest, WholeEdgesGivesEachNodeOnceAndTheSamplesAskedFor) {
+    for (const int samples : {0, 1, 3}) {
+        std::string scene =
+            nearSurface("-1 0 0.3  0 0 0.3  1 0 0.3", "-9 -9 0  9 -9 0  0 9 0", "0 1 2", "",
+                        "allPairs='true' wholeEdges='true' distance='0.5' samples='" + std::to_string(samples) + "'");
+        scene.replace(scene.find("edges='0 1'"), 11, "edges='0 1 1 2'");
+        ClosestProximityAlgorithm* algorithm = loadScene(scene);
+        ASSERT_NE(algorithm, nullptr);
+        algorithm->doDetection();
+
+        std::vector<double> x;
+        for (const auto& pair : algorithm->d_output.getValue()) x.push_back(pair.first->getPosition()[0]);
+        std::sort(x.begin(), x.end());
+        ASSERT_EQ(x.size(), 3u + 2u * samples);
+        for (std::size_t i = 1; i < x.size(); i++) EXPECT_GT(x[i] - x[i - 1], 0.1);
+        EXPECT_EQ(x.front(), -1.0);
+        EXPECT_EQ(x.back(), 1.0);
+    }
+}
+
+// Whatever the broad phase, the edges found are those of a loop over every edge of the surface.
+TEST_F(ClosestProximityAlgorithmTest, WholeEdgesMatchesAnExhaustiveSearch) {
+    using sofa::type::Vec3;
+    const int n = 8;
+    std::stringstream vertices, triangles;
+    for (int i = 0; i <= n; i++)
+        for (int j = 0; j <= n; j++) vertices << i << " " << j << " " << std::sin(1.3 * i) * std::cos(0.9 * j) << "  ";
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < n; j++) {
+            const int a = i * (n + 1) + j, b = a + n + 1;
+            triangles << a << " " << b << " " << a + 1 << "  " << b << " " << b + 1 << " " << a + 1 << "  ";
+        }
+    const auto distanceBetween = [](Vec3 a, Vec3 b, const Vec3& c, const Vec3& d) {  // by successive projections
+        double s = 0.5, t = 0.5;
+        const auto on = [](const Vec3& p, const Vec3& from, const Vec3& to) {
+            return std::min(1.0, std::max(0.0, dot(p - from, to - from) / (to - from).norm2()));
+        };
+        for (int k = 0; k < 3000; k++) {
+            t = on(a + (b - a) * s, c, d);
+            s = on(c + (d - c) * t, a, b);
+        }
+        return (a + (b - a) * s - c - (d - c) * t).norm();
+    };
+    for (const std::string broadPhase : {"", "<AABBBroadPhase nbox='5 5 5'/>", "<BVHBroadPhase/>"}) {
+        std::size_t total = 0;
+        for (int k = 0; k < 30; k++) {
+            std::stringstream points;
+            for (int e = 0; e < 2; e++)
+                points << 4 + 5 * std::sin(1.0 + 2.1 * k + 0.4 * e) << " " << 4 + 5 * std::cos(0.4 * k - 0.3 * e) << " "
+                       << 1.8 * std::sin(k + e) << "  ";
+            ClosestProximityAlgorithm* algorithm =
+                loadScene(nearSurface(points.str(), vertices.str(), triangles.str(), broadPhase,
+                                      "allPairs='true' wholeEdges='true' samples='0' distance='0.8'"));
+            ASSERT_NE(algorithm, nullptr);
+            algorithm->doDetection();
+
+            std::vector<double> expected, found;
+            const auto rod = algorithm->l_from->begin()->element()->pointElements();
+            const Vec3 a = rod[0]->getP0()->getPosition(), b = rod[1]->getP0()->getPosition();
+            const auto& meshEdges = algorithm->l_dest->edgeElements();
+            for (auto it = meshEdges.cbegin(); it != meshEdges.cend(); it++) {
+                const auto& edge = *it;
+                const double d = distanceBetween(a, b, edge->getP0()->getPosition(), edge->getP1()->getPosition());
+                if (d < 0.8) expected.push_back(d);
+            }
+            for (const auto& pair : algorithm->d_output.getValue())
+                if (onEdge(pair.second)) found.push_back(length(pair.first, pair.second));
+            std::sort(expected.begin(), expected.end());
+            std::sort(found.begin(), found.end());
+            ASSERT_EQ(found.size(), expected.size()) << broadPhase << " edge " << k;
+            for (std::size_t i = 0; i < found.size(); i++) EXPECT_NEAR(found[i], expected[i], 1e-6);
+            total += found.size();
+        }
+        EXPECT_GT(total, 60u);  // otherwise the comparison says nothing
+    }
+}
+
+TEST_F(ClosestProximityAlgorithmTest, WholeEdgesIsRefusedWithoutAllPairsOrEdges) {
+    const std::string edge = "-1 0.3 0.2  1.5 0.3 0.2";
+    for (const auto& [points, options] :
+         {std::make_pair(edge, "wholeEdges='true' distance='0.5'"),
+          std::make_pair(std::string("0 0.3 0.2"), "allPairs='true' wholeEdges='true' distance='0.5'")}) {
+        SCOPED_TRACE(options);
+        EXPECT_MSG_EMIT(Error);
+        ClosestProximityAlgorithm* algorithm = loadScene(nearSurface(points, RIDGE, FACES, "", options));
+        ASSERT_NE(algorithm, nullptr);
+        algorithm->doDetection();
+        for (const auto& pair : algorithm->d_output.getValue()) EXPECT_FALSE(onEdge(pair.second));
+    }
+}
+
+TEST_F(ClosestProximityAlgorithmTest, WholeEdgesFollowsTheFilters) {
+    ClosestProximityAlgorithm* algorithm = loadScene(nearSurface(
+        "-1 0.3 0.2  1.5 0.3 0.2", RIDGE, FACES, "", "allPairs='true' wholeEdges='true' samples='0' distance='0.5'"));
+    ASSERT_NE(algorithm, nullptr);
+    const auto filter = sofa::core::objectmodel::New<MinAbscissaFilter>();
+    algorithm->addFilter(filter);
+    filter->minX = -0.1;
+    algorithm->doDetection();
+    EXPECT_EQ(algorithm->d_output.getValue().size(), 1u);
+    filter->minX = 0.1;
+    algorithm->doDetection();
+    EXPECT_EQ(algorithm->d_output.getValue().size(), 0u);
+}

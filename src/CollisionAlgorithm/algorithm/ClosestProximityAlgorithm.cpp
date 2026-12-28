@@ -183,6 +183,41 @@ void addAllPairs(const BaseProximity::SPtr& sample, const ClosestSearch& search,
     for (const Found& f : found) output.add(sample, f.proximity);
 }
 
+/// One pair of the edge `element` with each edge of the triangles of `dest` closer than the largest distance, where
+/// they are the closest to each other.
+void addEdgePairs(const EdgeElement::SPtr& element, const ClosestSearch& search,
+                  ClosestProximityAlgorithm::AlgorithmOutput& output) {
+    const type::Vec3 p = element->getP0()->getPosition(), q = element->getP1()->getPosition();
+    struct Found {
+        double distance;
+        type::Vec3 position, center;
+        BaseProximity::SPtr first, second;
+    };
+    std::vector<Found> found;
+    std::set<const EdgeElement*> seen;  // two triangles share an edge
+    for (const BaseElement::SPtr& e : Operations::TimeOfImpact::elementsAround(p, q, search.dest, search.maxDistance)) {
+        const auto& edges = e->edgeElements();
+        for (auto it = edges.cbegin(); it != edges.cend(); it++) {
+            const EdgeElement::SPtr& edge = *it;
+            if (!seen.insert(edge.get()).second) continue;
+            const type::Vec3 a = edge->getP0()->getPosition(), b = edge->getP1()->getPosition();
+            const toolbox::ccd::SegmentClosest closest = toolbox::ccd::segmentSegmentClosest(p, q, a, b);
+            if (closest.distance >= search.maxDistance) continue;
+            const double length2 = (b - a).norm2();
+            const double t =
+                length2 > 0.0 ? std::clamp(dot(p + (q - p) * closest.s - a, b - a) / length2, 0.0, 1.0) : 0.0;
+            const BaseProximity::SPtr first = EdgeProximity::create(element, 1.0 - closest.s, closest.s);
+            const BaseProximity::SPtr second = EdgeProximity::create(edge, 1.0 - t, t);
+            if (search.filter(first, second))
+                found.push_back({closest.distance, second->getPosition(), a + b, first, second});
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) {  // see addAllPairs
+        return std::tie(a.distance, a.position, a.center) < std::tie(b.distance, b.position, b.center);
+    });
+    for (const Found& f : found) output.add(f.first, f.second);
+}
+
 /// What prevents a force from adding up the triangles of `surface` without counting their common edges twice; empty if
 /// nothing does.
 std::string defectsForAllPairs(const BaseGeometry& surface) {
@@ -229,6 +264,10 @@ ClosestProximityAlgorithm::ClosestProximityAlgorithm()
       d_allPairs(initData(&d_allPairs, false, "allPairs",
                           "One pair per sample and per element of 'dest' within 'distance', not only with the closest "
                           "element (for BarrierContactForceField).")),
+      d_wholeEdges(
+          initData(&d_wholeEdges, false, "wholeEdges",
+                   "With allPairs, also the ends of the edges of 'from' and one pair per edge of 'dest' within "
+                   "'distance': nothing passes between the samples (which can be 0).")),
       d_drawCollision(initData(&d_drawCollision, false, "drawcollision", "Draw the pairs.")),
       d_mergeDuplicates(initData(
           &d_mergeDuplicates, false, "mergeDuplicates",
@@ -361,7 +400,6 @@ void ClosestProximityAlgorithm::detect() {
                                    return acceptAtAnyDistance(from, dest);
                                },
                                getMaxDistance()};
-    const int samples = std::max(1, d_samples.getValue());
     const bool allPairs = givesAllPairs();
     if (d_allPairs.getValue() && !allPairs && !m_allPairsRefused) {  // not in init: the filters may come later
         msg_error() << "allPairs needs a `distance`: only the closest pairs are given.  Reported once.";
@@ -378,11 +416,26 @@ void ClosestProximityAlgorithm::detect() {
     const bool hermite = itFrom->getTypeInfo() == typeid(HermiteEdgeElement);
     const bool edges = hermite || itFrom->getTypeInfo() == typeid(EdgeElement);
 
+    const bool wholeEdges = d_wholeEdges.getValue() && allPairs && edges && !hermite;
+    if (d_wholeEdges.getValue() && !wholeEdges && !m_wholeEdgesRefused) {
+        msg_error() << "wholeEdges needs allPairs, a `distance` and straight edges in `from`: it is ignored.  Reported "
+                       "once.";
+        m_wholeEdgesRefused = true;
+    }
+    const int samples = std::max(wholeEdges ? 0 : 1, d_samples.getValue());
+    std::set<const BaseProximity*> nodes;  // sampled already (with wholeEdges)
+
     for (; !itFrom->end(); itFrom++) {
         const BaseElement::SPtr element = itFrom->element();
         if (element == nullptr) continue;
 
         const unsigned before = output.size();
+        if (wholeEdges) {
+            const auto edge = std::static_pointer_cast<EdgeElement>(element);
+            if (nodes.insert(edge->getP0().get()).second) addAllPairs(proximityAlong(edge, 0.0, false), search, output);
+            if (nodes.insert(edge->getP1().get()).second) addAllPairs(proximityAlong(edge, 1.0, false), search, output);
+            addEdgePairs(edge, search, output);
+        }
         if (edges && d_projective.getValue() && !allPairs) {
             addClosestApproach(element, hermite, d_projectiveIterations.getValue(), search, output);
         } else {

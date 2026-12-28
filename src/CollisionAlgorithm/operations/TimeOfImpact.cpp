@@ -156,8 +156,13 @@ BaseElement::SPtr closestTriangle(const std::set<BaseElement::SPtr>& candidates,
 }  // namespace
 
 std::set<BaseElement::SPtr> elementsAround(const type::Vec3& P, BaseGeometry* surface, double distance) {
+    return elementsAround(P, P, surface, distance);
+}
+
+std::set<BaseElement::SPtr> elementsAround(const type::Vec3& P, const type::Vec3& Q, BaseGeometry* surface,
+                                           double distance) {
     if (surface == nullptr) return {};
-    return sweptCandidates({P}, {type::Vec3(0, 0, 0)}, surface, distance);
+    return sweptCandidates({P, Q}, {type::Vec3(), type::Vec3()}, surface, distance);
 }
 
 TriangleMotion SurfaceMotion::of(const TriangleElement& triangle) const {
