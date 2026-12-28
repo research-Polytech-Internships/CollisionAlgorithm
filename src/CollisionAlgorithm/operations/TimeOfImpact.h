@@ -101,6 +101,10 @@ SOFA_COLLISIONALGORITHM_API FirstImpact findFirstImpactPolyline(const std::vecto
 SOFA_COLLISIONALGORITHM_API std::set<BaseElement::SPtr> elementsAround(const type::Vec3& P, BaseGeometry* surface,
                                                                        double distance);
 
+/// Same for the segment [P, Q].
+SOFA_COLLISIONALGORITHM_API std::set<BaseElement::SPtr> elementsAround(const type::Vec3& P, const type::Vec3& Q,
+                                                                       BaseGeometry* surface, double distance);
+
 /// Proximities that describe an element along its length, for the sweeps: the vertices of a point or of an edge, 9
 /// samples of a Hermite curve. Empty for any other element.
 SOFA_COLLISIONALGORITHM_API std::vector<BaseProximity::SPtr> sweptPoints(const BaseElement::SPtr& element);

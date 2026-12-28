@@ -37,7 +37,12 @@ namespace sofa::collisionalgorithm {
  *    sample follow each other and share the same proximity of `from`.  The edges take their `samples`: `projective`
  *    and `mergeDuplicates` are ignored.  `distance` must be set, and the triangles
  *    that touch must share their vertices (a warning tells of a mesh with vertices or triangles given twice).
- * Use a PointGeometry on the same positions as `from` to also test the nodes of an EdgeGeometry.
+ *  - with `wholeEdges` as well (straight edges, against triangles), no part of an edge is left out: besides its
+ *    `samples`, which can then be 0, its two ends are sampled (a node shared by two edges once), and the edge gives one
+ *    pair with each edge of the triangles of `dest` within `distance`, at the points where they are the closest.  Both
+ *    proximities of these pairs are EdgeProximity.  This is all that can touch: a node against a face, the inside of
+ *    an edge against an edge or a vertex of the surface.
+ * Without `wholeEdges`, use a PointGeometry on the same positions as `from` to also test the nodes of an EdgeGeometry.
  *
  * Fast motions.  The detection above looks at the positions at the start of the step: an element that is farther than
  * `distance` and moves more than that in one step can cross a thin surface without ever giving a pair.  Two options
@@ -69,6 +74,7 @@ public:
     Data<int> d_projectiveIterations;
     Data<SReal> d_distance;
     Data<bool> d_allPairs;
+    Data<bool> d_wholeEdges;
     Data<bool> d_drawCollision;
     /// Keep one pair of several that have the same point on both sides (two edges of the rod keep the same node, facing
     /// the same point of the surface).  The pair with the smallest distance is kept.  Off by default.
@@ -164,6 +170,7 @@ protected:
     std::map<const BaseProximity*, type::Vec3> m_previousSurface;
     PairMatcher m_matcher;
     bool m_allPairsRefused = false;           ///< reported already
+    bool m_wholeEdgesRefused = false;         ///< reported already
     bool m_surfaceChecked = false;            ///< the mesh of `dest`, for allPairs
     std::set<const BaseElement*> m_detected;  ///< elements of `from` to which the last detection gave a pair
     bool m_hasFreeMotion = false;             ///< freePosition is computed before CollisionBeginEvent
