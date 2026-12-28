@@ -38,8 +38,9 @@ public:
     /// The sink of the current thread, nullptr when proximities write in the constraint matrix as usual
     static JacobianSink* current();
 
-    /// Installs a sink for the lifetime of the object
-    class Scope {
+    /// Installs a sink for the lifetime of the object.  On Windows, the export of a class does not cover its nested
+    /// classes
+    class SOFA_COLLISIONALGORITHM_API Scope {
     public:
         explicit Scope(JacobianSink& sink);
         ~Scope();
