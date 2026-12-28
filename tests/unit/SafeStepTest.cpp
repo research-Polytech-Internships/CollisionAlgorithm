@@ -49,8 +49,8 @@ TEST(SafeStepTest, WhatDoesNotComeCloserIsNotLimited) {
     // moving away, passing beside, moving with the triangle, not moving
     EXPECT_EQ(ccd::safeStep(rod, {Vec3(0, 0, 9), Vec3(1, 0, 9)}, FLOOR, STILL, 0.0, 0.1), 1.0);
     EXPECT_EQ(ccd::safeStep({Vec3(5, 0, 1)}, {Vec3(0, 0, -2)}, FLOOR, STILL, 0.0, 0.1), 1.0);
-    const Vec3 far(300, -200, -1000);
-    EXPECT_EQ(ccd::safeStep(rod, {far, far}, FLOOR, {far, far, far}, 0.0, 0.1), 1.0);
+    const Vec3 distant(300, -200, -1000);
+    EXPECT_EQ(ccd::safeStep(rod, {distant, distant}, FLOOR, {distant, distant, distant}, 0.0, 0.1), 1.0);
     EXPECT_EQ(ccd::safeStep(rod, {Vec3(), Vec3()}, FLOOR, STILL, 0.0, 0.1), 1.0);
 }
 

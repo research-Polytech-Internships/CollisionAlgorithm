@@ -177,11 +177,12 @@ void BVHBroadPhase::visitClosest(const type::Vec3& P, const std::function<double
         next.pop_back();
         if (!within(d2)) continue;
         if (node.second != 0) {
-            std::pair<unsigned, double> near(index + 1, squaredDistance(m_nodes[index + 1].box, P));
-            std::pair<unsigned, double> far(node.second, squaredDistance(m_nodes[node.second].box, P));
-            if (far.second < near.second) std::swap(near, far);
-            next.push_back(far);
-            next.push_back(near);
+            // not "near" and "far": the headers of Windows define macros of these names
+            std::pair<unsigned, double> closest(index + 1, squaredDistance(m_nodes[index + 1].box, P));
+            std::pair<unsigned, double> farthest(node.second, squaredDistance(m_nodes[node.second].box, P));
+            if (farthest.second < closest.second) std::swap(closest, farthest);
+            next.push_back(farthest);
+            next.push_back(closest);
             continue;
         }
         for (unsigned e = node.begin; e < node.end; e++)

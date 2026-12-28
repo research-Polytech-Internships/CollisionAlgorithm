@@ -93,8 +93,8 @@ TEST(TimeOfImpactTest, EdgeGrazingAFloor) {
     EXPECT_LE(r.t, 0.5 + 1e-12);
     EXPECT_GE(r.t, 0.5 - 0.05 * 0.5 - 1e-12);
     // the same edge shifted so that it misses the triangle
-    const Seg far = {Vec3(3, -0.5, 1), Vec3(4, -0.5, 1)};
-    EXPECT_FALSE(ccd::edgeTriangle(far, fall, kFloor, kStill).hit);
+    const Seg distant = {Vec3(3, -0.5, 1), Vec3(4, -0.5, 1)};
+    EXPECT_FALSE(ccd::edgeTriangle(distant, fall, kFloor, kStill).hit);
 }
 
 TEST(TimeOfImpactTest, EdgeCrossingAtTheStart) {
@@ -292,13 +292,13 @@ TEST(TimeOfImpactTest, PolylineTriangle) {
 
 TEST(TimeOfImpactTest, PrimitivesThatMoveTogetherDoNotMeet) {
     // a common translation, large compared with the gap, does not bring them closer
-    const Vec3 far(300, -200, 1000);
-    const Tri triFar = {far, far, far};
-    const Seg above = {Vec3(-0.3, -0.5, 0.01), Vec3(0.3, -0.5, 0.01)}, segFar = {far, far};
-    const auto point = ccd::pointTriangle(above[0], far, kFloor, triFar);
+    const Vec3 distant(300, -200, 1000);
+    const Tri triFar = {distant, distant, distant};
+    const Seg above = {Vec3(-0.3, -0.5, 0.01), Vec3(0.3, -0.5, 0.01)}, segFar = {distant, distant};
+    const auto point = ccd::pointTriangle(above[0], distant, kFloor, triFar);
     const auto edge = ccd::edgeTriangle(above, segFar, kFloor, triFar);
     const auto edges = ccd::edgeEdge(above, segFar, {kFloor[0], kFloor[1]}, segFar);
-    const auto polyline = ccd::polylineTriangle({above[0], above[1]}, {far, far}, kFloor, triFar);
+    const auto polyline = ccd::polylineTriangle({above[0], above[1]}, {distant, distant}, kFloor, triFar);
     for (const auto& r : {point, edge, edges, polyline}) {
         EXPECT_FALSE(r.hit);
         EXPECT_LE(r.iterations, 2);
